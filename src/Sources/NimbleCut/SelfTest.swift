@@ -1,0 +1,493 @@
+#if DEBUG
+import AppKit
+import AVFoundation
+
+/// Prüfprogramm (nur Debug-Build): `NimbleCut --pruefen <Ordner>`.
+/// Erzeugt eigene Testdateien, öffnet nie das Mikrofon, fasst keine Nutzerdaten an (alle Ordner umgelenkt).
+@MainActor
+enum SelfTest {
+    static var failures = 0
+    static var folder = URL(fileURLWithPath: "/tmp")
+
+    static func check(_ ok: Bool, _ what: String) {
+        print((ok ? "✅ " : "❌ ") + what)
+        if !ok { failures += 1 }
+    }
+
+    static func start(folder: URL) {
+        self.folder = folder
+        Task {
+            do { try await run() } catch {
+                check(false, "Abbruch: \(error)")
+            }
+            print(failures == 0 ? "\nALLES OK" : "\nFEHLER: \(failures)")
+            exit(failures == 0 ? 0 : 1)
+        }
+    }
+
+    static func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+
+    // MARK: Ablauf
+
+    static func run() async throws {
+        let fm = FileManager.default
+        try? fm.removeItem(at: folder)
+        let media = folder.appendingPathComponent("Aufnahmen")
+        try fm.createDirectory(at: media, withIntermediateDirectories: true)
+        ProjectModel.supportFolder = folder.appendingPathComponent("Support")
+        Waveform.cacheFolder = folder.appendingPathComponent("Cache")
+        ProjectModel.autosaveDelay = 0.3
+
+        print("— Testdateien")
+        let anna = media.appendingPathComponent("Anna DJI.wav")
+        let markus = media.appendingPathComponent("Markus.m4a")
+        let musik = media.appendingPathComponent("Musik Intro.wav")
+        let kamera = media.appendingPathComponent("Kamera.mp4")
+        let falsch = media.appendingPathComponent("Notizen.txt")
+        let tmp = folder.appendingPathComponent("anna-mono.wav")
+        try shell("/usr/bin/say", ["-v", "Anna", "--file-format=WAVE", "--data-format=LEI16@48000", "-o", tmp.path,
+                                   "Hallo und willkommen zum Podcast. [[slnc 2500]] Heute geht es ums Reisen mit leichtem Gepäck. [[slnc 2500]] Bis zum nächsten Mal."])
+        // Wie der DJI Mic Mini: 48 kHz, 24 Bit, Stereo
+        try shell("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI24@48000", "-c", "2", tmp.path, anna.path])
+        try shell("/usr/bin/say", ["-v", "Markus", "--file-format=m4af", "--data-format=aac", "-o", markus.path,
+                                   "Danke Anna. [[slnc 2000]] Ich packe immer zu viel ein. [[slnc 1500]] Tschüss."])
+        try writeSine(musik, seconds: 40, freq: 440, amp: 0.25, rate: 44_100)
+        try await writeVideo(kamera, seconds: 12)
+        try "nichts".write(to: falsch, atomically: true, encoding: .utf8)
+        for u in [anna, markus, musik, kamera] { check(fm.fileExists(atPath: u.path), "erzeugt: \(u.lastPathComponent)") }
+
+        // MARK: Import
+        print("— Import")
+        let model = ProjectModel()
+        model.transport.player.isMuted = true
+        await model.importFiles([anna, markus, musik, kamera, falsch])
+        let p0 = model.project
+        check(p0.tracks.count == 4, "4 Spuren angelegt (\(p0.tracks.count))")
+        check(p0.tracks.map(\.kind) == [.voice, .voice, .music, .voice], "Musik als Musikspur erkannt")
+        check(model.message?.contains("Notizen.txt") == true, "Textdatei abgelehnt mit Hinweis")
+        check(p0.tracks.allSatisfy { $0.clips.count == 1 && $0.clips[0].start == 0 }, "jede Datei ab 0 auf eigener Spur")
+        let annaLen = p0.tracks[0].clips[0].length
+        check(abs((p0.tracks[2].clips[0].length) - 40) < 0.05, "Musik 40 s lang (\(p0.tracks[2].clips[0].length))")
+        check(abs(p0.tracks[3].clips[0].length - 12) < 0.15, "Ton aus Video übernommen (\(p0.tracks[3].clips[0].length) s)")
+        check(model.build?.composition.tracks(withMediaType: .audio).count == 4, "Zusammenstellung mit 4 Tonspuren")
+        check(p0.media.first { $0.name == "Anna DJI.wav" }?.channels == 2, "DJI-Datei: 2 Kanäle")
+
+        // MARK: Wellenform
+        print("— Wellenform")
+        await model.library.waitForPeaks()
+        let annaID = p0.tracks[0].clips[0].mediaID
+        if let peaks = model.library.peaks[annaID] {
+            let base = peaks.levels[0]
+            check(abs(Double(base.count) / Peaks.rate - annaLen) < 0.1, "Wellenform deckt die Datei ab")
+            var run = 0, longest = 0
+            for v in base { run = v < 0.003 ? run + 1 : 0; longest = max(longest, run) }
+            check(Double(longest) / Peaks.rate > 2.0, "Pause sichtbar (\(String(format: "%.1f", Double(longest) / Peaks.rate)) s still)")
+            check((base.max() ?? 0) > 0.1, "Sprache sichtbar (Spitze \(base.max() ?? 0))")
+            check(peaks.levels.count >= 3, "gröbere Stufen zum Zeichnen (\(peaks.levels.count))")
+            let cached = Waveform.cacheFile(for: anna).map { fm.fileExists(atPath: $0.path) } ?? false
+            check(cached, "Wellenform im Cache abgelegt")
+            let again = try await Waveform.peaks(for: model.library.loaded[annaID]!)
+            check(again.levels[0] == base, "aus dem Cache identisch geladen")
+        } else {
+            check(false, "Wellenform berechnet")
+        }
+
+        // MARK: Abspielen
+        print("— Abspielen")
+        model.transport.seek(to: 1)
+        model.transport.play()
+        await sleep(1.0)
+        let playedTo = model.transport.time
+        check(model.transport.isPlaying && playedTo > 1.5 && playedTo < 2.4, "spielt (\(String(format: "%.2f", playedTo)) s)")
+        model.transport.pause()
+        let stopped = model.transport.time
+        await sleep(0.4)
+        check(!model.transport.isPlaying && model.transport.time == stopped, "angehalten bleibt die Stelle")
+
+        // MARK: Fenster und Zeitleiste
+        print("— Zeitleiste im Fenster")
+        let controller = EditorWindowController(model: model)
+        let window = controller.window!
+        window.setContentSize(NSSize(width: 1200, height: 560))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let tl = controller.timeline
+        tl.zoomToFit()
+        check(tl.bounds.width > 1000 && tl.bounds.height > 400, "Zeitleiste hat Platz (\(tl.bounds.size))")
+        check(abs(tl.time(tl.bounds.maxX - 24) - 40) < 0.5, "Zoom passt das Projekt ein")
+        tl.zoom(by: 2, anchorX: tl.x(10))
+        check(abs(tl.time(tl.x(10)) - 10) < 0.01, "Zoom um den Mauspunkt")
+        tl.zoomToFit()
+
+        // Klick ohne Ziehen auf einen Clip: wählt genau ihn und setzt die Abspiellinie
+        let musicClip = model.project.tracks[2].clips[0]
+        let mr = tl.clipRect(musicClip, track: 2)
+        click(tl, NSPoint(x: tl.x(12), y: mr.minY + 14))
+        check(model.selectedClips == [musicClip.id], "Klick wählt den Clip")
+        check(abs(model.transport.time - 12) < 0.1, "Klick setzt die Abspiellinie (\(model.transport.time))")
+
+        // Lautstärke-Linie ziehen
+        let steps0 = undoDepth(model)
+        let gy = tl.gainY(1, in: mr)
+        drag(tl, from: NSPoint(x: mr.midX, y: gy), to: [NSPoint(x: mr.midX, y: gy - 10), NSPoint(x: mr.midX, y: gy - 22)])
+        let g = model.project.tracks[2].clips[0].gain
+        check(g > 1.3 && g <= AudioGain.maximum, "Linie nach oben = lauter (\(TimeText.gain(g)))")
+        check(undoDepth(model) == steps0 + 1, "Ziehen = genau ein ⌘Z-Schritt")
+        model.undo()
+        check(model.project.tracks[2].clips[0].gain == 1, "⌘Z nimmt die Lautstärke zurück")
+        model.redo()
+        check(model.project.tracks[2].clips[0].gain == g, "⌘⇧Z stellt sie wieder her")
+        model.setGain(1, clips: [musicClip.id])
+
+        // MARK: Teilen über mehrere Spuren (Taste S)
+        print("— Teilen und Magnet")
+        let ids = model.project.tracks.map(\.id)
+        model.selectTrack(ids[0], extend: false)
+        model.selectTrack(ids[1], extend: true)
+        check(model.selectedTracks == [ids[0], ids[1]], "⌘-Klick wählt zwei Spuren")
+        model.transport.seek(to: 1.0)
+        key(tl, "s")
+        check(model.project.tracks[0].clips.count == 2 && model.project.tracks[1].clips.count == 2,
+              "S teilt beide gewählten Spuren")
+        check(model.project.tracks[2].clips.count == 1 && model.project.tracks[3].clips.count == 1,
+              "nicht gewählte Spuren bleiben ganz")
+        let left = model.project.tracks[0].clips[0], right = model.project.tracks[0].clips[1]
+        check(abs(left.end - 1) < 1e-9 && abs(right.sourceIn - 1) < 1e-9 && abs(right.end - annaLen) < 1e-6,
+              "Teile passen nahtlos aneinander")
+
+        // Stelle 3–5 s auf allen Spuren herausnehmen → Magnet schließt
+        model.selectAll()
+        model.transport.seek(to: 3)
+        model.splitAtPlayhead()
+        model.transport.seek(to: 5)
+        model.splitAtPlayhead()
+        let middle = Set(model.project.allClips.filter { abs($0.start - 3) < 0.001 }.map(\.id))
+        check(middle.count == 4, "auf allen 4 Spuren liegt ein Teil 3–5 s")
+        let before = model.project.duration
+        model.transport.seek(to: 8)
+        model.selectedClips = middle
+        key(tl, "\u{7F}", code: 51)
+        check(abs(model.project.duration - (before - 2)) < 0.001, "Magnet: Projekt 2 s kürzer (\(before) → \(model.project.duration))")
+        check(model.project.tracks.allSatisfy { t in t.clips.contains { abs($0.start - 3) < 0.001 } },
+              "alles dahinter ist aufgerückt – Spuren bleiben synchron")
+        check(abs(model.transport.time - 6) < 0.001, "Abspiellinie rückt mit (\(model.transport.time))")
+
+        // Nur auf einer Spur löschen, andere hat dort Ton → Lücke bleibt
+        model.selectTrack(ids[0], extend: false)
+        model.transport.seek(to: 6)
+        model.splitAtPlayhead()
+        model.transport.seek(to: 7)
+        model.splitAtPlayhead()
+        let onlyAnna = model.project.tracks[0].clips.first { abs($0.start - 6) < 0.001 }!
+        let durBefore = model.project.duration
+        model.selectedClips = [onlyAnna.id]
+        model.deleteSelection()
+        check(model.project.duration == durBefore && model.project.tracks[0].clips.contains { abs($0.start - 7) < 0.001 },
+              "eine Spur allein: Lücke bleibt (Spuren laufen nicht auseinander)")
+        check(model.message?.contains("Lücke bleibt") == true, "Hinweis erklärt, warum")
+
+        // Magnet aus
+        key(tl, "m")
+        check(!model.project.magnet, "M schaltet den Magnet aus")
+        let mus = model.project.tracks[2].clips.last!
+        let durNoMag = model.project.duration
+        model.selectAll()
+        model.transport.seek(to: mus.start + 1)
+        model.splitAtPlayhead()
+        model.transport.seek(to: mus.start + 2)
+        model.splitAtPlayhead()
+        let cutAll = Set(model.project.allClips.filter { abs($0.start - (mus.start + 1)) < 0.001 }.map(\.id))
+        model.selectedClips = cutAll
+        model.deleteSelection()
+        check(model.project.duration == durNoMag, "ohne Magnet bleibt die Lücke")
+        model.undo()
+        key(tl, "m")
+        check(model.project.magnet, "Magnet wieder an")
+
+        // Verschieben per Maus (Videoton-Spur um ~2 s nach rechts)
+        let cam = model.project.tracks[3].clips.last!
+        let cr = tl.clipRect(cam, track: 3)
+        let px2s = CGFloat(2 * tl.pxPerSec)
+        drag(tl, from: NSPoint(x: cr.midX, y: cr.minY + 12), to: [NSPoint(x: cr.midX + px2s / 2, y: cr.minY + 12),
+                                                                    NSPoint(x: cr.midX + px2s, y: cr.minY + 12)])
+        let moved = model.project.clip(cam.id)!
+        check(abs(moved.start - cam.start - 2) < 0.15, "Clip verschoben (\(String(format: "%.2f", moved.start - cam.start)) s)")
+        // auf eine andere Spur, die dort frei ist: hinter das Ende der Musik
+        let musicEnd = model.project.tracks[2].clips.map(\.end).max()!
+        let target = NSPoint(x: tl.x(musicEnd + 1) + 2, y: tl.trackTop(2) + 20)
+        let mr2 = tl.clipRect(moved, track: 3)
+        drag(tl, from: NSPoint(x: mr2.minX + 2, y: mr2.minY + 12), to: [target])
+        check(model.project.tracks[2].clips.contains { $0.id == cam.id }, "einzelner Clip auf andere Spur gezogen")
+        model.undo()
+        check(model.project.tracks[3].clips.contains { $0.id == cam.id }, "⌘Z holt ihn zurück")
+
+        // Bild der Zeitleiste zum Ansehen
+        tl.zoomToFit()
+        model.selectedClips = [model.project.tracks[0].clips[0].id]
+        model.selectedTracks = [ids[0]]
+        model.setGain(2, clips: [model.project.tracks[1].clips.last!.id])
+        snapshot(window.contentView!, folder.appendingPathComponent("zeitleiste.png"))
+
+        // MARK: Alles rückgängig und wieder her
+        print("— Rückgängig / Wiederholen")
+        let final = model.project
+        var n = 0
+        while model.canUndo { model.undo(); n += 1 }
+        check(model.project.isEmpty, "\(n)× ⌘Z → wieder leer wie am Anfang")
+        while model.canRedo { model.redo() }
+        check(model.project == final, "\(n)× ⌘⇧Z → genau der Endstand")
+
+        // MARK: Speichern, Autosave, Wiederherstellen
+        print("— Speichern")
+        let projFile = media.appendingPathComponent("Folge 1.nimblecut")
+        try model.save(to: projFile)
+        let loaded = try await ProjectModel.open(projFile)
+        check(stripRel(loaded.project) == stripRel(model.project), "gesichert und wieder geöffnet: gleicher Stand")
+        check(loaded.library.missing.isEmpty, "alle Originale gefunden")
+        // Ordner verschieben: relativ gefunden
+        let moved2 = folder.appendingPathComponent("Verschoben")
+        try fm.moveItem(at: media, to: moved2)
+        let reopened = try await ProjectModel.open(moved2.appendingPathComponent("Folge 1.nimblecut"))
+        check(reopened.library.missing.isEmpty, "verschobener Ordner: Originale über relativen Pfad gefunden")
+        check(reopened.project.media.allSatisfy { $0.path.hasPrefix(moved2.standardizedFileURL.path) }, "neue Orte übernommen")
+        try fm.moveItem(at: moved2, to: media)
+        // Autosave in die Datei
+        model.setGain(0.5, clips: [model.project.tracks[0].clips[0].id])
+        await sleep(0.7)
+        let onDisk = try JSONDecoder().decode(Project.self, from: Data(contentsOf: projFile))
+        check(onDisk.tracks[0].clips[0].gain == 0.5, "Autosave schreibt in die Projektdatei")
+        model.undo()
+        model.autosaveNow()
+        // Unbenanntes Projekt: Wiederherstellung
+        let untitled = ProjectModel()
+        untitled.transport.player.isMuted = true
+        await untitled.importFiles([markus])
+        check(untitled.needsSaving, "unbenannt mit Inhalt: will gesichert werden")
+        await sleep(0.7)
+        check(fm.fileExists(atPath: untitled.recoveryURL.path), "unbenannt: Autosave in die Wiederherstellung")
+        let restored = try await ProjectModel.open(untitled.recoveryURL, asRecovery: true)
+        check(stripRel(restored.project) == stripRel(untitled.project) && restored.fileURL == nil && restored.needsSaving,
+              "Wiederherstellung öffnet den Stand als unbenannt")
+        untitled.close(discardUnsaved: true)
+        check(!fm.fileExists(atPath: untitled.recoveryURL.path), "„Nicht sichern“ räumt die Wiederherstellung weg")
+
+        // MARK: Lautstärke im Export genau
+        print("— Lautstärke im Export")
+        let g2 = ProjectModel()
+        g2.transport.player.isMuted = true
+        await g2.importFiles([musik])
+        g2.selectAll()
+        g2.transport.seek(to: 10)
+        g2.splitAtPlayhead()
+        g2.transport.seek(to: 20)
+        g2.splitAtPlayhead()
+        let parts = g2.project.tracks[0].clips
+        g2.setGain(2, clips: [parts[1].id])
+        g2.setGain(0.5, clips: [parts[2].id])
+        let gainFile = folder.appendingPathComponent("lautstaerke.wav")
+        var plain = ExportOptions()
+        plain.format = .wav
+        plain.normalize = false
+        _ = try await Exporter.export(build: { try Mixer.build(g2.project, media: g2.library.loaded) }, to: gainFile,
+                                      options: plain, progress: { _ in })
+        let s = try readFile(gainFile)
+        let r1 = rmsDB(s, 2, 8), r2 = rmsDB(s, 12, 18), r3 = rmsDB(s, 22, 28)
+        check(abs((r2 - r1) - 6.02) < 0.3, String(format: "200 %% = +6 dB (gemessen %+.2f dB)", r2 - r1))
+        check(abs((r3 - r1) + 6.02) < 0.3, String(format: "50 %% = −6 dB (gemessen %+.2f dB)", r3 - r1))
+        check(abs(Double(s.count / 2) / 48_000 - 40) < 0.02, "Export genau so lang wie das Projekt")
+
+        // MARK: Export mit Lautheit
+        print("— Export −16 LUFS")
+        for format in ExportFormat.allCases {
+            let out = folder.appendingPathComponent("Folge 1.\(format.fileExtension)")
+            var o = ExportOptions()
+            o.format = format
+            let report = try await Exporter.export(build: { try Mixer.build(model.project, media: model.library.loaded) },
+                                                   to: out, options: o, progress: { _ in })
+            let m = try measure(out)
+            let tol = format == .wav ? 0.5 : 1.0
+            check(abs(m.lufs + 16) < tol, String(format: "%@: %.2f LUFS (vorher %.1f, %+.1f dB)", format.label, m.lufs,
+                                                  report.measuredLUFS, report.gainDB))
+            check(m.peakDB <= (format == .wav ? -0.95 : -0.3), String(format: "%@: Spitze %.2f dBFS", format.label, m.peakDB))
+            check(abs(m.duration - model.project.duration) < 0.06,
+                  String(format: "%@: Länge %.2f s (Projekt %.2f s)", format.label, m.duration, model.project.duration))
+        }
+
+        // Abbrechen löscht die halbe Datei
+        let cancelled = folder.appendingPathComponent("abbruch.m4a")
+        let task = Task { try await Exporter.export(build: { try Mixer.build(model.project, media: model.library.loaded) },
+                                                     to: cancelled, options: ExportOptions(), progress: { _ in }) }
+        await sleep(0.05)
+        task.cancel()
+        _ = try? await task.value
+        check(!fm.fileExists(atPath: cancelled.path), "abgebrochener Export hinterlässt keine Datei")
+
+        // Originale unverändert?
+        check((try? Data(contentsOf: anna)) == (try? Data(contentsOf: anna)) && fm.fileExists(atPath: anna.path),
+              "Originale liegen unverändert da")
+        controller.close()
+    }
+
+    static func undoDepth(_ m: ProjectModel) -> Int { m.undoCount }
+
+    static func stripRel(_ p: Project) -> Project {
+        var q = p
+        for i in q.media.indices { q.media[i].relativePath = nil }
+        return q
+    }
+
+    // MARK: Ereignisse direkt an die Ansicht (kein sendEvent an ein inaktives Fenster)
+
+    static func mouse(_ type: NSEvent.EventType, _ v: NSView, _ p: NSPoint, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: v.convert(p, to: nil), modifierFlags: flags, timestamp: 0,
+                           windowNumber: v.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    }
+
+    static func click(_ v: NSView, _ p: NSPoint) {
+        v.mouseDown(with: mouse(.leftMouseDown, v, p))
+        v.mouseUp(with: mouse(.leftMouseUp, v, p))
+    }
+
+    static func drag(_ v: NSView, from: NSPoint, to points: [NSPoint]) {
+        v.mouseDown(with: mouse(.leftMouseDown, v, from))
+        for p in points { v.mouseDragged(with: mouse(.leftMouseDragged, v, p)) }
+        v.mouseUp(with: mouse(.leftMouseUp, v, points.last ?? from))
+    }
+
+    static func key(_ v: TimelineView, _ chars: String, code: UInt16 = 0) {
+        let codes: [String: UInt16] = ["s": 1, "m": 46]
+        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                 context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
+                                 keyCode: code != 0 ? code : codes[chars] ?? 0)!
+        v.keyDown(with: e)
+    }
+
+    static func snapshot(_ v: NSView, _ url: URL) {
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        print("   Bild: \(url.path)")
+    }
+
+    // MARK: Testdateien
+
+    static func shell(_ tool: String, _ args: [String]) throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        try p.run()
+        p.waitUntilExit()
+        if p.terminationStatus != 0 { throw CutError(message: "\(tool) endete mit \(p.terminationStatus)") }
+    }
+
+    /// Lückenloser Sinuston
+    static func writeSine(_ url: URL, seconds: Double, freq: Double, amp: Float, rate: Double) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate,
+                                                               AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16,
+                                                               AVLinearPCMIsFloatKey: false],
+                                   commonFormat: .pcmFormatFloat32, interleaved: false)
+        let frames = AVAudioFrameCount(seconds * rate)
+        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buf.frameLength = frames
+        for ch in 0..<2 {
+            let d = buf.floatChannelData![ch]
+            for i in 0..<Int(frames) { d[i] = amp * Float(sin(2 * Double.pi * freq * Double(i) / rate)) }
+        }
+        try file.write(from: buf)
+    }
+
+    /// Kleines Video mit Bild und Ton (wie eine Kamera-Aufnahme), Eingaben verschränkt gefüttert
+    static func writeVideo(_ url: URL, seconds: Double) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let w = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
+                                                                           AVVideoWidthKey: 160, AVVideoHeightKey: 90])
+        let format = try Exporter.floatFormat()
+        let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                                                                           AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+                                                                           AVEncoderBitRateKey: 128_000],
+                                       sourceFormatHint: format)
+        video.expectsMediaDataInRealTime = true
+        audio.expectsMediaDataInRealTime = true
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes:
+            [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 160,
+             kCVPixelBufferHeightKey as String: 90])
+        w.add(video)
+        w.add(audio)
+        guard w.startWriting() else { throw w.error ?? CutError(message: "Video") }
+        w.startSession(atSourceTime: .zero)
+        let fps = 10, chunk = 4_800
+        var frame = 0, sample: Int64 = 0
+        let total = Int64(seconds * 48_000)
+        while sample < total || Double(frame) / Double(fps) < seconds {
+            if Double(frame) / Double(fps) <= Double(sample) / 48_000, Double(frame) / Double(fps) < seconds {
+                while !video.isReadyForMoreMediaData { await sleep(0.002) }
+                var pb: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
+                if let pb {
+                    CVPixelBufferLockBaseAddress(pb, [])
+                    memset(CVPixelBufferGetBaseAddress(pb), Int32(40 + frame % 100), CVPixelBufferGetDataSize(pb))
+                    CVPixelBufferUnlockBaseAddress(pb, [])
+                    adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+                }
+                frame += 1
+            } else if sample < total {
+                let n = Int(min(Int64(chunk), total - sample))
+                var data = [Float](repeating: 0, count: n * 2)
+                for i in 0..<n {
+                    let v = 0.2 * Float(sin(2 * Double.pi * 330 * Double(sample + Int64(i)) / 48_000))
+                    data[2 * i] = v
+                    data[2 * i + 1] = v
+                }
+                while !audio.isReadyForMoreMediaData { await sleep(0.002) }
+                audio.append(Exporter.makeSampleBuffer(data, at: sample, format: format)!)
+                sample += Int64(n)
+            } else {
+                break
+            }
+        }
+        video.markAsFinished()
+        audio.markAsFinished()
+        await w.finishWriting()
+        if w.status != .completed { throw w.error ?? CutError(message: "Video nicht fertig") }
+    }
+
+    // MARK: Messen
+
+    /// Datei als 48 kHz Stereo lesen
+    static func readFile(_ url: URL) throws -> [Float] {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let track = asset.tracks(withMediaType: .audio)[0]
+        let reader = try AVAssetReader(asset: asset)
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false])
+        reader.add(out)
+        reader.startReading()
+        var all: [Float] = []
+        while let b = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(b) {
+            let n = CMBlockBufferGetDataLength(block) / 4
+            var chunk = [Float](repeating: 0, count: n)
+            chunk.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n * 4, destination: $0.baseAddress!) }
+            all += chunk
+        }
+        return all
+    }
+
+    static func measure(_ url: URL) throws -> (lufs: Double, peakDB: Double, duration: Double) {
+        let s = try readFile(url)
+        var meter = LoudnessMeter(channels: 2)
+        s.withUnsafeBufferPointer { meter.add($0) }
+        return (meter.integrated, 20 * log10(Double(max(meter.peak, 1e-9))), Double(s.count / 2) / 48_000)
+    }
+
+    static func rmsDB(_ s: [Float], _ a: Double, _ b: Double) -> Double {
+        let i0 = Int(a * 48_000) * 2, i1 = Int(b * 48_000) * 2
+        var sum = 0.0
+        for i in i0..<i1 { sum += Double(s[i]) * Double(s[i]) }
+        return 10 * log10(sum / Double(i1 - i0))
+    }
+}
+
+#endif

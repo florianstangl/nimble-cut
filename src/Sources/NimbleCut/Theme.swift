@@ -1,0 +1,46 @@
+import AppKit
+import SwiftUI
+
+/// Farben von Nimble Cut (siehe CLAUDE.md → Farbpalette)
+enum Theme {
+    static let accent = NSColor(hex: 0xF5A524)
+    static let background = NSColor(hex: 0x1C1C1E)
+    static let lane = NSColor(hex: 0x232326)
+    static let laneSelected = NSColor(hex: 0x2A2A2E)
+    static let header = NSColor(hex: 0x19191B)
+    static let ruler = NSColor(hex: 0x161618)
+    static let voice = NSColor(hex: 0xC9B89A)
+    static let music = NSColor(hex: 0x8FB39A)
+    static let missing = NSColor(hex: 0xC2544B)
+    static let text = NSColor(white: 0.92, alpha: 1)
+    static let secondaryText = NSColor(white: 0.6, alpha: 1)
+
+    static func color(for kind: TrackKind) -> NSColor { kind == .music ? music : voice }
+
+    static var accentColor: Color { Color(nsColor: accent) }
+}
+
+extension NSColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+}
+
+/// Zeitangaben wie „1:02:03,4“ bzw. „12:03,4“
+enum TimeText {
+    static func format(_ t: Double, tenths: Bool = true) -> String {
+        let total = max(0, t)
+        let h = Int(total) / 3600, m = (Int(total) / 60) % 60, s = Int(total) % 60
+        let d = Int((total - floor(total)) * 10)
+        let main = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        return tenths ? main + ",\(d)" : main
+    }
+
+    static func gain(_ g: Float) -> String {
+        let pct = Int((g * 100).rounded())
+        if g < 0.0005 { return "0 % (stumm)" }
+        let db = 20 * log10(Double(g))
+        return "\(pct) %  (\(db >= 0 ? "+" : "")\(String(format: "%.1f", db)) dB)"
+    }
+}
