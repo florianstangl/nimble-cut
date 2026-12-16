@@ -25,12 +25,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     init(model: ProjectModel) {
         self.model = model
         timeline = TimelineView(model: model)
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 680),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 1180, height: 460)
+        window.minSize = NSSize(width: 1260, height: 460)
         window.timeline = timeline
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -264,6 +264,9 @@ final class TopBarState: ObservableObject {
     @Published var duckDB = Ducking.defaultDB
     @Published var pauseLonger = 1.0
     @Published var pauseKeep = 0.4
+    @Published var showTempo = false
+    /// Schieber „gewählte Clips“ in Prozent
+    @Published var clipSpeed = 100.0
 }
 
 /// Knopf der Leiste: Symbol mit kurzem Wort darunter (gut lesbar), Akzentfarbe wenn eingeschaltet
@@ -331,6 +334,16 @@ struct TopBar: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(width: 64, alignment: .leading)
+            BarButton(title: transport.playbackRate == 1 ? "Tempo" : "Tempo \(TimeText.rate(transport.playbackRate))",
+                      symbol: "gauge.with.dots.needle.33percent", active: transport.playbackRate != 1,
+                      help: "Langsamer oder schneller anhören – und gewählte Abschnitte schneller/langsamer stellen") {
+                state.clipSpeed = (model.project.allClips.first { model.selectedClips.contains($0.id) }?.speed ?? 1) * 100
+                state.showTempo = true
+            }
+            .disabled(empty)
+            .popover(isPresented: $state.showTempo, arrowEdge: .bottom) {
+                TempoPopover(model: model, transport: transport, state: state)
+            }
             divider
             BarButton(title: "Zurück", symbol: "arrow.uturn.backward", help: "Widerrufen (⌘Z)") { model.undo(); actions.focus() }
                 .disabled(!model.canUndo)
@@ -395,6 +408,67 @@ struct TopBar: View {
 
     private var divider: some View {
         Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 30).padding(.horizontal, 2)
+    }
+}
+
+/// Tempo: oben nur zum Anhören (Datei bleibt), unten für gewählte Clips (kommt so in den Export)
+struct TempoPopover: View {
+    @ObservedObject var model: ProjectModel
+    @ObservedObject var transport: Transport
+    @ObservedObject var state: TopBarState
+
+    private var chosen: [Clip] {
+        let ids = model.project.editable(model.selectedClips)
+        return model.project.allClips.filter { ids.contains($0.id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Abspielen – nur zum Anhören").font(.system(size: 13, weight: .semibold))
+            Picker("", selection: Binding(get: { transport.playbackRate }, set: { transport.setPlaybackRate($0) })) {
+                ForEach(Transport.playbackRates, id: \.self) { Text(TimeText.rate($0)).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text("Die Datei bleibt, wie sie ist. Tipp: auf ½× oder ¼× stellen, abspielen und mit der Leertaste genau zwischen zwei Wörtern anhalten – dort dann mit S schneiden.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            Text("Gewählte Abschnitte – auch im Export").font(.system(size: 13, weight: .semibold))
+            if chosen.isEmpty {
+                Text("Erst einen Abschnitt wählen: mit S an Anfang und Ende zerschneiden, dann den Clip anklicken (⌘-Klick für mehrere Spuren).")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack {
+                    Text("langsamer").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Slider(value: $state.clipSpeed, in: 50...200, step: 5) { editing in
+                        if !editing { model.setSpeed(state.clipSpeed / 100, clips: model.selectedClips) }
+                    }
+                    Text("schneller").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text("\(Int(state.clipSpeed)) %").font(.system(size: 12).monospacedDigit()).frame(width: 46, alignment: .trailing)
+                }
+                let now = chosen.reduce(0) { $0 + $1.length }
+                let after = chosen.reduce(0) { $0 + $1.sourceLength } / (state.clipSpeed / 100)
+                Text("\(chosen.count == 1 ? "1 Clip" : "\(chosen.count) Clips"): \(TimeText.short(now)) → \(TimeText.short(after)). Tonhöhe bleibt, Dahinterliegendes rückt mit.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Normal (100 %)") {
+                        state.clipSpeed = 100
+                        model.setSpeed(1, clips: model.selectedClips)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 360)
     }
 }
 

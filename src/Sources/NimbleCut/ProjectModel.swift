@@ -46,6 +46,11 @@ final class ProjectModel: ObservableObject {
             self?.refreshMix()
         }
         library.onSamples = { [weak self] in self?.objectWillChange.send() }
+        // Mischung fürs Ziehen der Abspiellinie: frisch zusammengestellt (eigene Abgriffe), im Hintergrund gelesen
+        transport.mixSource = { [weak self] a, b in
+            guard let self, let build = try? self.makeBuild() else { return nil }
+            return await Task.detached(priority: .userInitiated) { try? Exporter.renderRange(build, from: a, to: b) }.value
+        }
     }
 
     var displayName: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Unbenannt" }
@@ -324,6 +329,21 @@ final class ProjectModel: ObservableObject {
         let saved = ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
         show("\(ranges.count == 1 ? "1 Pause" : "\(ranges.count) Pausen") gekürzt – \(TimeText.short(saved)) kürzer. ⌘Z nimmt es zurück.")
         return ranges.count
+    }
+
+    /// Gewählte Clips schneller/langsamer (ein ⌘Z-Schritt); kommt so auch in den Export
+    func setSpeed(_ speed: Double, clips: Set<UUID>) {
+        let ids = project.editable(clips)
+        guard !ids.isEmpty else {
+            show(clips.isEmpty ? "Erst einen Abschnitt wählen: mit S zerschneiden, dann den Clip anklicken."
+                               : "Diese Spur ist gesperrt – erst das Schloss am Spurkopf öffnen.")
+            return
+        }
+        let before = project.duration
+        change { Edit.setSpeed(&$0, clips: ids, speed: speed) }
+        let diff = project.duration - before
+        let pct = Int((min(max(speed, Clip.speedRange.lowerBound), Clip.speedRange.upperBound) * 100).rounded())
+        show(pct == 100 ? "Tempo normal." : "Tempo \(pct) %" + (abs(diff) > 0.05 ? " – Projekt \(diff < 0 ? "kürzer" : "länger") um \(TimeText.short(abs(diff)))." : "."))
     }
 
     func setGain(_ gain: Float, clips: Set<UUID>) {

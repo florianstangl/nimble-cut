@@ -1,5 +1,24 @@
 [
   {
+    "version": "0.5",
+    "date": "2026-12",
+    "summary": "Abspiellinie ziehen klingt jetzt flüssig, Tempo zum Anhören, Abschnitte schneller oder langsamer – auch im Export.",
+    "items": [
+      {
+        "type": "verbessert",
+        "text": "Abspiellinie ziehen: Der Ton folgt der Maus jetzt gleichmäßig und ohne Ruckeln – langsam ziehen klingt langsam, rückwärts ziehen spielt rückwärts, Maus steht = Ton aus. Die Mischung um die Linie liegt schon bereit, bevor du greifst."
+      },
+      {
+        "type": "neu",
+        "text": "Knopf „Tempo“: zum Anhören ¼× bis 2× abspielen, die Tonhöhe bleibt. Ideal, um eine Schnittstelle genau zu treffen."
+      },
+      {
+        "type": "neu",
+        "text": "Abschnitte schneller oder langsamer (50–200 %): Clip wählen, über „Tempo“ oder Rechtsklick einstellen. Die Tonhöhe bleibt, Dahinterliegendes rückt mit, und es landet so im Export."
+      }
+    ]
+  },
+  {
     "version": "0.4",
     "date": "2026-12",
     "summary": "Abspiellinie ziehen und langsam anhören, feinere Wellenform, Schloss und Auge an jeder Spur, Schiebebalken.",

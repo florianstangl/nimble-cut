@@ -51,18 +51,28 @@ struct Clip: Codable, Equatable, Identifiable, Sendable {
     var length: Double
     /// Lautstärke: 1 = unverändert, bis `AudioGain.maximum`
     var gain: Float
+    /// Tempo: Sekunden der Datei je Sekunde Zeitleiste (1 = normal, 1,25 = schneller, 0,8 = langsamer; Tonhöhe bleibt).
+    /// `length` ist immer die Länge auf der Zeitleiste.
+    var speed: Double
+
+    static let speedRange = 0.5...2.0
 
     var end: Double { start + length }
-    var sourceOut: Double { sourceIn + length }
+    /// Länge des genutzten Stücks in der Datei
+    var sourceLength: Double { length * speed }
+    var sourceOut: Double { sourceIn + sourceLength }
     var range: ClosedRange<Double> { start...end }
+    /// Stelle in der Datei für die Zeitleisten-Stelle t
+    func source(at t: Double) -> Double { sourceIn + (t - start) * speed }
 
-    init(id: UUID = UUID(), mediaID: UUID, start: Double, sourceIn: Double, length: Double, gain: Float = 1) {
+    init(id: UUID = UUID(), mediaID: UUID, start: Double, sourceIn: Double, length: Double, gain: Float = 1, speed: Double = 1) {
         self.id = id
         self.mediaID = mediaID
         self.start = start
         self.sourceIn = sourceIn
         self.length = length
         self.gain = gain
+        self.speed = speed
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +83,7 @@ struct Clip: Codable, Equatable, Identifiable, Sendable {
         sourceIn = try c.decodeIfPresent(Double.self, forKey: .sourceIn) ?? 0
         length = try c.decode(Double.self, forKey: .length)
         gain = try c.decodeIfPresent(Float.self, forKey: .gain) ?? 1
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
     }
 }
 
@@ -202,7 +213,7 @@ enum Edit {
             var right = c
             right.id = UUID()
             right.start = t
-            right.sourceIn = c.sourceIn + (t - c.start)
+            right.sourceIn = c.source(at: t)
             right.length = c.end - t
             p.tracks[ti].clips.replaceSubrange(ci...ci, with: [left, right])
             created.append(right.id)
@@ -305,7 +316,7 @@ enum Edit {
                         if c.end - r.upperBound > epsilon {
                             var right = c
                             if r.lowerBound - c.start > epsilon { right.id = UUID() }
-                            right.sourceIn = c.sourceIn + (r.upperBound - c.start)
+                            right.sourceIn = c.source(at: r.upperBound)
                             right.length = c.end - r.upperBound
                             right.start = r.lowerBound
                             out.append(right)
@@ -380,6 +391,30 @@ enum Edit {
         p.tracks[tt].clips.append(c)
         p.tracks[tt].clips.sort { $0.start < $1.start }
         return true
+    }
+
+    // MARK: Tempo
+
+    /// Clips schneller/langsamer: Die Länge auf der Zeitleiste ändert sich (gleiches Stück der Datei), alles dahinter
+    /// auf derselben Spur rückt mit. Wählt man dieselbe Stelle auf allen Spuren, bleiben sie so zusammen.
+    /// Mit Magnet schließen sich danach Lücken wie gewohnt. Gesperrte Spuren bleiben.
+    static func setSpeed(_ p: inout Project, clips wanted: Set<UUID>, speed: Double) {
+        let ids = p.editable(wanted)
+        let v = min(max(speed, Clip.speedRange.lowerBound), Clip.speedRange.upperBound)
+        for ti in p.tracks.indices where !p.tracks[ti].locked {
+            var shift = 0.0
+            var clips = p.tracks[ti].clips.sorted { $0.start < $1.start }
+            for ci in clips.indices {
+                clips[ci].start += shift
+                guard ids.contains(clips[ci].id) else { continue }
+                let newLength = clips[ci].sourceLength / v
+                shift += newLength - clips[ci].length
+                clips[ci].length = newLength
+                clips[ci].speed = v
+            }
+            p.tracks[ti].clips = clips
+        }
+        if p.magnet { closeAllGaps(&p) }
     }
 
     // MARK: Lautstärke

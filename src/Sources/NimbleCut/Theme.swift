@@ -47,6 +47,12 @@ enum TimeText {
         return main + "," + String(format: "%0\(digits)d", frac)
     }
 
+    /// Tempo: „¼×“, „½×“, „¾×“, „1×“, „1¼×“, „1½×“, „2×“
+    static func rate(_ r: Float) -> String {
+        let names: [Float: String] = [0.25: "¼×", 0.5: "½×", 0.75: "¾×", 1: "1×", 1.25: "1¼×", 1.5: "1½×", 2: "2×"]
+        return names[r] ?? String(format: "%.2g×", r)
+    }
+
     /// Kurze Dauer: „0,8 s“, „12 s“, „1:05 min“
     static func short(_ s: Double) -> String {
         if s < 10 { return String(format: "%.1f s", s).replacingOccurrences(of: ".", with: ",") }

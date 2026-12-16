@@ -346,13 +346,14 @@ final class TimelineView: NSView, NSViewToolTipOwner {
         if !missing, let peaks = model.library.peaks[c.mediaID] {
             let ctx = NSGraphicsContext.current!.cgContext
             let scale = AppSettings.shared.waveScale
-            let spp = 1 / pxPerSec
+            // Sekunden der Datei je Bildpunkt (bei schneller gestelltem Clip entsprechend mehr)
+            let spp = c.speed / pxPerSec
             let mid = r.midY, half = r.height / 2 - 4
             let x0 = max(r.minX, M.headerWidth), x1 = min(r.maxX, bounds.maxX)
             ctx.setFillColor(color.withAlphaComponent(0.85).cgColor)
             var detailed = false
-            if pxPerSec > Peaks.rate * 2, x1 > x0 {
-                let a = c.sourceIn + Double(x0 - r.minX) / pxPerSec, b = c.sourceIn + Double(x1 - r.minX) / pxPerSec
+            if 1 / spp > Peaks.rate * 2, x1 > x0 {
+                let a = c.sourceIn + Double(x0 - r.minX) * spp, b = c.sourceIn + Double(x1 - r.minX) * spp
                 if let slice = model.library.slice(c.mediaID, from: a, to: b) {
                     drawSamples(slice, clip: c, rect: r, x0: x0, x1: x1, scale: scale, color: color)
                     detailed = true
@@ -362,7 +363,7 @@ final class TimelineView: NSView, NSViewToolTipOwner {
                 let level = peaks.level(forSecondsPerPixel: spp)
                 var px = floor(x0)
                 while px < x1 {
-                    let a = c.sourceIn + Double(px - r.minX) / pxPerSec
+                    let a = c.sourceIn + Double(px - r.minX) * spp
                     let h = scale.height(peaks.peak(from: a, to: a + spp, level: level) * c.gain) * half
                     if h > 0.25 { ctx.fill(CGRect(x: px, y: mid - h, width: 1, height: 2 * h)) }
                     px += 1
@@ -400,6 +401,17 @@ final class TimelineView: NSView, NSViewToolTipOwner {
         line.stroke()
         if kind == .music, let duck = model.duckCurve {
             drawDuck(duck, clip: c, rect: r)
+        }
+        if abs(c.speed - 1) > 1e-6, r.width > 60 {
+            let label = "\(Int((c.speed * 100).rounded())) %"
+            let a = attrs(11, .black, .semibold)
+            let sz = (label as NSString).size(withAttributes: a)
+            let br = NSRect(x: min(r.maxX, bounds.maxX) - sz.width - 18, y: r.minY + 4, width: sz.width + 12, height: sz.height + 2)
+            if br.minX > max(r.minX, M.headerWidth) + 40 {
+                Theme.accent.withAlphaComponent(0.9).setFill()
+                NSBezierPath(roundedRect: br, xRadius: 4, yRadius: 4).fill()
+                (label as NSString).draw(at: NSPoint(x: br.minX + 6, y: br.minY + 1), withAttributes: a)
+            }
         }
         if abs(c.gain - 1) >= 0.001, r.width > 70, !dragging {
             let db = c.gain < 0.0005 ? "stumm" : String(format: "%+.1f dB", 20 * log10(Double(c.gain)))
@@ -547,12 +559,12 @@ final class TimelineView: NSView, NSViewToolTipOwner {
         ctx.fill(CGRect(x: x0, y: mid - 0.5, width: x1 - x0, height: 1))
         ctx.setFillColor(color.withAlphaComponent(0.9).cgColor)
         ctx.setStrokeColor(color.withAlphaComponent(0.95).cgColor)
-        let perPx = slice.rate / pxPerSec
+        let spp = c.speed / pxPerSec   // Sekunden der Datei je Bildpunkt
+        let perPx = slice.rate * spp
         if perPx >= 1.5 {
-            let spp = 1 / pxPerSec
             var px = floor(x0)
             while px < x1 {
-                let a = c.sourceIn + Double(px - r.minX) / pxPerSec
+                let a = c.sourceIn + Double(px - r.minX) * spp
                 if let (lo, hi) = slice.range(a, a + spp) {
                     let top = y(hi), bottom = y(lo)
                     ctx.fill(CGRect(x: px, y: min(top, bottom), width: 1, height: max(1, abs(bottom - top))))
@@ -560,7 +572,7 @@ final class TimelineView: NSView, NSViewToolTipOwner {
                 px += 1
             }
         } else {
-            let a = c.sourceIn + Double(x0 - r.minX) / pxPerSec, b = c.sourceIn + Double(x1 - r.minX) / pxPerSec
+            let a = c.sourceIn + Double(x0 - r.minX) * spp, b = c.sourceIn + Double(x1 - r.minX) * spp
             let i0 = max(0, Int(((a - slice.start) * slice.rate).rounded(.down)) - 1)
             let i1 = min(slice.values.count - 1, Int(((b - slice.start) * slice.rate).rounded(.up)) + 1)
             guard i1 > i0 else { return }
@@ -568,7 +580,7 @@ final class TimelineView: NSView, NSViewToolTipOwner {
             var dots: [CGPoint] = []
             for i in i0...i1 {
                 let t = slice.start + Double(i) / slice.rate
-                let pt = CGPoint(x: r.minX + CGFloat((t - c.sourceIn) * pxPerSec), y: y(slice.values[i]))
+                let pt = CGPoint(x: r.minX + CGFloat((t - c.sourceIn) / spp), y: y(slice.values[i]))
                 if i == i0 { path.move(to: pt) } else { path.addLine(to: pt) }
                 dots.append(pt)
             }
@@ -1026,6 +1038,18 @@ final class TimelineView: NSView, NSViewToolTipOwner {
                 guard let self else { return }
                 self.model.setGain(1, clips: self.model.selectedClips)
             })
+            let tempo = NSMenuItem(title: "Tempo (auch im Export)", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for v in [0.75, 0.9, 1.0, 1.1, 1.25, 1.5] {
+                let it = item("\(Int(v * 100)) %\(v == 1 ? " (normal)" : v < 1 ? " langsamer" : " schneller")") { [weak self] in
+                    guard let self else { return }
+                    self.model.setSpeed(v, clips: self.model.selectedClips)
+                }
+                it.state = abs(c.speed - v) < 1e-6 ? .on : .off
+                sub.addItem(it)
+            }
+            tempo.submenu = sub
+            menu.addItem(tempo)
             menu.addItem(.separator())
             menu.addItem(item("Löschen   ⌫") { [weak self] in self?.model.deleteSelection() })
             return menu

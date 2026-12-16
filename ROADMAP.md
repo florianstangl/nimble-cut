@@ -39,6 +39,12 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [x] Spurname dünner und umbrechend, voller Name beim Darüberfahren (0.4)
 - [x] Schloss (Spur sperren) und Auge (Spur ausblenden) am Spurkopf (0.4)
 
+## Rückmeldungen nach 0.4 (0.5)
+- [x] Abspiellinie ziehen ruckelte (schnell/langsam im Wechsel): eigener Tonweg statt AVPlayer-Tempo (0.5)
+- [x] Tempo-Regler zum Anhören, ¼×–2×, Tonhöhe bleibt (0.5)
+- [x] Abschnitte schneller/langsamer (50–200 %), auch im Export (0.5)
+- [ ] Tempo per Anfasser direkt am Clip ziehen
+
 ## Phase 2 – Podcast komfortabel (erst wenn Phase 1 steht und der Besitzer will)
 - [ ] Videospur (einfach): Video anzeigen und mitschneiden, Export als MP4 (in Phase 1 bewusst weggelassen)
 - [x] Stille kürzen: Pausen länger als X s (auf allen Stimmen still) auf Y s kürzen, Vorschau rot markiert, ein Klick (0.3)

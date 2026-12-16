@@ -37,6 +37,7 @@ enum SelfTest {
         ProjectModel.supportFolder = folder.appendingPathComponent("Support")
         Waveform.cacheFolder = folder.appendingPathComponent("Cache")
         ProjectModel.autosaveDelay = 0.3
+        ScrubEngine.offline = true
 
         print("— Testdateien")
         let anna = media.appendingPathComponent("Anna DJI.wav")
@@ -342,37 +343,65 @@ enum SelfTest {
         let nl = tl.nameLayout(model.project.tracks[0], index: 0)
         check(nl.usedHeight > nl.lineHeight * 1.5, "langer Name bricht um (\(Int(nl.usedHeight / nl.lineHeight)) Zeilen)")
 
-        // MARK: Abspiellinie ziehen (langsam anhören)
+        // MARK: Abspiellinie ziehen (eigene Tonquelle; im Prüfprogramm ohne Tonausgabe, Ton wird abgeholt)
         print("— Abspiellinie ziehen")
         tl.zoomToFit()
-        tl.mouseDown(with: mouse(.leftMouseDown, tl, NSPoint(x: tl.x(4), y: 10)))
-        check(model.transport.isScrubbing && abs(model.transport.time - 4) < 0.05, "Lineal greifen: Linie springt hin")
-        var fastRate: Float = 0
-        for k in 1...20 {
-            tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(4 + 0.05 * Double(k)), y: 10)))
-            await sleep(0.05)
-            fastRate = max(fastRate, model.transport.scrubRate)
+        let eng = model.transport.scrubEngine
+        model.transport.seek(to: 20)
+        await sleep(0.6)
+        await model.transport.waitForScrubAudio()
+        check(eng.core.withLock { $0.covers?.contains(20) ?? false }, "angehalten: Mischung rund um die Linie liegt schon bereit")
+        tl.mouseDown(with: mouse(.leftMouseDown, tl, NSPoint(x: tl.x(20), y: 10)))
+        check(model.transport.isScrubbing && abs(model.transport.time - 20) < 0.05, "Lineal greifen: Linie springt hin")
+        var st = 20.0
+        /// Maus in 10-ms-Schritten mit `speed` bewegen und den Ton dazu abholen
+        func scrubRun(_ speed: Double, steps: Int) -> [Float] {
+            var out: [Float] = []
+            for _ in 0..<steps {
+                st += speed * 0.01
+                tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(st), y: 10)))
+                out += eng.renderOffline(480)
+            }
+            return out
         }
-        check(abs(model.transport.time - 5) < 0.02, "Linie folgt der Maus (\(String(format: "%.2f", model.transport.time)) s)")
-        check(fastRate > 0.4 && fastRate <= 2, String(format: "zügig ziehen: Ton läuft mit (bis %.2f×)", fastRate))
-        var slowRate: Float = 0
-        var slowMax: Float = 0
-        for k in 1...30 {
-            tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(5 + 0.01 * Double(k)), y: 10)))
-            await sleep(0.05)
-            slowMax = max(slowMax, model.transport.scrubRate)
-            if k > 10 { slowRate = max(slowRate, model.transport.scrubRate) }
+        func crossingsPerSecond(_ x: ArraySlice<Float>) -> Double {
+            var n = 0
+            var prev = x.first ?? 0
+            for v in x.dropFirst() { if (prev < 0) != (v < 0) { n += 1 }; prev = v }
+            return Double(n) / 2 / (Double(x.count) / 48_000)
         }
-        check(slowRate > 0.05 && slowRate < 0.5, String(format: "langsam ziehen: Ton läuft langsam (%.2f×)", slowRate))
-        await sleep(0.8)
-        check(model.transport.scrubRate == 0, "Maus steht: Ton steht")
-        let heard = model.transport.player.currentTime().seconds
-        check(abs(heard - 5.3) < 0.06, String(format: "Ton hat bis zur Linie aufgeholt (%.2f s)", heard))
-        tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(4.5), y: 10)))
-        check(abs(model.transport.time - 4.5) < 0.02, "rückwärts ziehen: Linie folgt")
-        tl.mouseUp(with: mouse(.leftMouseUp, tl, NSPoint(x: tl.x(4.5), y: 10)))
-        check(!model.transport.isScrubbing && !model.transport.isPlaying && abs(model.transport.time - 4.5) < 0.02,
-              "loslassen: steht genau an der Linie")
+        func rms(_ x: ArraySlice<Float>) -> Double { sqrt(x.reduce(0) { $0 + Double($1 * $1) } / Double(max(1, x.count))) }
+        let normal = scrubRun(1, steps: 60)
+        let f1 = crossingsPerSecond(normal[(normal.count / 2)...])
+        check(abs(f1 - 440) < 25, String(format: "normal ziehen: 440-Hz-Ton klingt wie 440 Hz (%.0f Hz)", f1))
+        check(abs(model.transport.time - st) < 0.001, "Linie steht genau an der Maus")
+        let slow = scrubRun(0.25, steps: 80)
+        let f2 = crossingsPerSecond(slow[(slow.count / 2)...])
+        check(abs(f2 - 110) < 15, String(format: "langsam ziehen (¼): gleichmäßig langsam, klingt tiefer (%.0f Hz)", f2))
+        let tail = Array(slow[(slow.count / 2)...])
+        let chunk = tail.count / 8
+        let levels = (0..<8).map { rms(tail[($0 * chunk)..<(($0 + 1) * chunk)]) }
+        check((levels.max() ?? 0) / max(levels.min() ?? 0, 1e-6) < 1.6, String(format: "ohne Aussetzer oder Sprünge (Pegel %.3f–%.3f)",
+                                                                                  levels.min() ?? 0, levels.max() ?? 0))
+        let still = scrubRun(0, steps: 30)
+        check(rms(still[(still.count * 2 / 3)...]) < 0.002, "Maus steht: Ton blendet aus")
+        let back = scrubRun(-0.5, steps: 40)
+        check(eng.velocity < -0.3 && rms(back[(back.count / 2)...]) > 0.02, String(format: "rückwärts ziehen: spielt rückwärts (%.2f×)", eng.velocity))
+        tl.mouseUp(with: mouse(.leftMouseUp, tl, NSPoint(x: tl.x(st), y: 10)))
+        check(!model.transport.isScrubbing && !model.transport.isPlaying && abs(model.transport.time - st) < 0.002,
+              "loslassen: Linie bleibt genau dort")
+
+        // MARK: Abspieltempo (nur zum Anhören)
+        model.transport.setPlaybackRate(0.5)
+        model.transport.seek(to: 10)
+        model.transport.play()
+        await sleep(1.2)
+        let halfway = model.transport.time - 10
+        model.transport.pause()
+        check(halfway > 0.4 && halfway < 0.7, String(format: "Tempo ½×: in 1,2 s nur %.2f s weiter", halfway))
+        model.transport.setPlaybackRate(1)
+        check(TimeText.rate(0.25) == "¼×" && TimeText.rate(1.5) == "1½×", "Tempo-Knopf beschriftet (¼× … 2×)")
+
         // Linie über einem Clip greifen: zieht die Linie, nicht den Clip
         model.transport.seek(to: 10)
         let projBefore = model.project
@@ -485,6 +514,51 @@ enum SelfTest {
               "Wiederherstellung öffnet den Stand als unbenannt")
         untitled.close(discardUnsaved: true)
         check(!fm.fileExists(atPath: untitled.recoveryURL.path), "„Nicht sichern“ räumt die Wiederherstellung weg")
+
+        // MARK: Tempo je Abschnitt (auch im Export)
+        print("— Tempo je Abschnitt")
+        let sp = ProjectModel()
+        sp.transport.player.isMuted = true
+        await sp.importFiles([musik])
+        await sp.library.waitForPeaks()
+        sp.selectAll()
+        sp.transport.seek(to: 10)
+        sp.splitAtPlayhead()
+        sp.transport.seek(to: 20)
+        sp.splitAtPlayhead()
+        let midClip = sp.project.tracks[0].clips[1]
+        sp.setSpeed(2, clips: [midClip.id])
+        let fast = sp.project.clip(midClip.id)!
+        check(abs(fast.length - 5) < 1e-6 && fast.speed == 2 && abs(fast.sourceOut - 20) < 1e-6, "200 %: 10 s der Datei dauern 5 s")
+        check(abs(sp.project.duration - 35) < 1e-6 && abs(sp.project.tracks[0].clips[2].start - 15) < 1e-6,
+              "dahinter rückt auf (Projekt 40 → 35 s)")
+        sp.transport.seek(to: 12.5)
+        sp.selectAll()
+        sp.splitAtPlayhead()
+        let halves = sp.project.tracks[0].clips.filter { $0.speed == 2 }
+        check(halves.count == 2 && abs(halves[1].sourceIn - 15) < 1e-6 && abs(halves[1].sourceOut - 20) < 1e-6,
+              "im schnellen Clip teilen: Stelle in der Datei stimmt")
+        sp.undo()
+        let tempoFile = folder.appendingPathComponent("tempo.wav")
+        var tempoOpt = ExportOptions()
+        tempoOpt.format = .wav
+        tempoOpt.normalize = false
+        _ = try await Exporter.export(build: { try Mixer.build(sp.project, media: sp.library.loaded) }, to: tempoFile,
+                                      options: tempoOpt, progress: { _ in })
+        let ts = try readFile(tempoFile)
+        check(abs(Double(ts.count / 2) / 48_000 - 35) < 0.05, String(format: "Export 35 s lang (%.2f s)", Double(ts.count / 2) / 48_000))
+        let a440 = toneAmp(ts, freq: 440, 11, 14), a880 = toneAmp(ts, freq: 880, 11, 14)
+        check(a440 > 0.15 && a880 < 0.03, String(format: "schneller Teil im Export: Tonhöhe bleibt (440 Hz %.2f, 880 Hz %.3f)", a440, a880))
+        check(toneAmp(ts, freq: 440, 2, 8) > 0.2 && toneAmp(ts, freq: 440, 20, 30) > 0.2, "Teile davor und danach unverändert")
+        sp.setSpeed(0.5, clips: [midClip.id])
+        check(abs(sp.project.duration - 50) < 1e-6, "50 %: Abschnitt doppelt so lang (Projekt 50 s)")
+        sp.undo()
+        sp.selectedClips = []
+        sp.setSpeed(1.5, clips: [])
+        check(sp.message?.contains("Abschnitt wählen") == true, "ohne Auswahl: Hinweis, wie es geht")
+        var old = try JSONDecoder().decode(Project.self, from: Data(#"{"tracks":[{"clips":[{"mediaID":"\#(UUID().uuidString)","start":0,"length":3}]}]}"#.utf8))
+        check(old.tracks[0].clips[0].speed == 1, "alte Projektdateien: Tempo 100 %")
+        old.magnet = true
 
         // MARK: Lautstärke im Export genau
         print("— Lautstärke im Export")

@@ -17,7 +17,7 @@ enum Speech {
                 while t < c.sourceOut {
                     let i = Int(((t - pk.offset) * Peaks.rate).rounded(.down))
                     let loud = i >= 0 && i < values.count && values[i] * c.gain >= threshold
-                    let at = c.start + (t - c.sourceIn)
+                    let at = c.start + (t - c.sourceIn) / c.speed
                     if loud, runStart == nil { runStart = at }
                     if !loud, let s = runStart {
                         active.append(s...at)

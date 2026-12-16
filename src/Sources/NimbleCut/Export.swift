@@ -149,16 +149,22 @@ enum Exporter {
             AVLinearPCMIsNonInterleaved: false,
         ])
         output.audioMix = build.audioMix
+        // Schneller/langsamer gestellte Clips: Tonhöhe bleibt (wie in der Vorschau)
+        output.audioTimePitchAlgorithm = .spectral
         guard reader.canAdd(output) else { throw CutError(message: "Export: Mischung lässt sich nicht lesen.") }
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? CutError(message: "Export: Lesen startet nicht.") }
         defer { if reader.status == .reading { reader.cancelReading() } }
         var samples: [Float] = []
         let total = max(build.duration, 0.001)
-        while let buffer = output.copyNextSampleBuffer() {
+        // Gestreckte Abschnitte (Tempo) lassen den Leser ein paar Hundertstel über das Ende hinauslaufen:
+        // genau auf die Projektlänge kappen
+        var left = Int((build.duration * sampleRate).rounded()) * channels
+        while left > 0, let buffer = output.copyNextSampleBuffer() {
             if Task.isCancelled { reader.cancelReading(); throw CancellationError() }
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
-            let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
+            let count = min(CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size, left)
+            left -= count
             samples = [Float](repeating: 0, count: count)
             samples.withUnsafeMutableBytes { raw in
                 _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * 4, destination: raw.baseAddress!)
@@ -171,6 +177,47 @@ enum Exporter {
         if reader.status == .failed {
             throw reader.error ?? CutError(message: "Export: Lesen fehlgeschlagen.")
         }
+    }
+
+    /// Mischung zwischen den Zeitleisten-Stellen a und b als 48 kHz Stereo im Speicher (fürs Ziehen der Abspiellinie).
+    /// `start` = Zeitstempel des ersten Stücks.
+    static func renderRange(_ build: MixBuild, from a: Double, to b: Double) throws -> (start: Double, samples: [Float]) {
+        let reader = try AVAssetReader(asset: build.composition)
+        let end = min(b, build.duration)
+        guard end > a else { return (a, []) }
+        reader.timeRange = CMTimeRange(start: Mixer.time(a), end: Mixer.time(end))
+        let output = AVAssetReaderAudioMixOutput(audioTracks: build.composition.tracks(withMediaType: .audio), audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        output.audioMix = build.audioMix
+        output.audioTimePitchAlgorithm = .spectral
+        guard reader.canAdd(output) else { throw CutError(message: "Mischung lässt sich nicht lesen.") }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? CutError(message: "Mischung: Lesen startet nicht.") }
+        var samples: [Float] = []
+        samples.reserveCapacity(Int((end - a) * sampleRate) * channels + 8192)
+        var first: Double?
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            if first == nil {
+                let pts = buffer.presentationTimeStamp
+                first = pts.isNumeric ? pts.seconds : a
+            }
+            let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
+            let old = samples.count
+            samples.append(contentsOf: repeatElement(0, count: count))
+            samples.withUnsafeMutableBytes { raw in
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * 4,
+                                               destination: raw.baseAddress! + old * MemoryLayout<Float>.size)
+            }
+        }
+        if reader.status == .failed { throw reader.error ?? CutError(message: "Mischung: Lesen fehlgeschlagen.") }
+        if reader.status == .reading { reader.cancelReading() }
+        let wanted = Int(((end - (first ?? a)) * sampleRate).rounded()) * channels
+        if samples.count > wanted { samples.removeLast(samples.count - max(0, wanted)) }
+        return (first ?? a, samples)
     }
 
     static func floatFormat() throws -> CMAudioFormatDescription {
