@@ -42,6 +42,13 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
 - Version in `Info.plist`: `CFBundleShortVersionString` im Format `MAJOR.MINOR`, `CFBundleVersion` = Haupt × 1000 +
   Unter × 10 (0.1 → 10, 1.0 → 1000, 1.12 → 1120). Bei jeder maßgeblichen Änderung prüfen und mitcommitten.
 - Bundle-ID `de.florian.nimblecut` (Nimble erkennt Nimble Cut später daran – nicht ändern).
+- Release vom eigenen Mac über die App „Release“ (`Vibe-Coding/Release-Werkzeug`, Projekt „Nimble Cut“) bzw.
+  `src/release-lokal.sh`: prüft `Changelog.json` (Eintrag zur Version Pflicht) und dass `main` auf GitHub genau diesen
+  Stand hat, baut, signiert mit **„Nimble Signatur“** (wie Nimble – eine spätere Update-Suche kann dieselbe Signatur
+  verlangen), erzeugt die DMG (`Installer/`: Fenster mit Hintergrund aus `hintergrund.py`, `Hilfe.txt`), prüft sie
+  und hängt `NimbleCut_v<V>.dmg` + `NimbleCut.dmg` an das Release `v<V>`. VirusTotal nur bei öffentlichem Repo.
+  Probelauf ohne Zertifikat/Upload: `RELEASE_PROBE=1 bash release-lokal.sh`. Veröffentlichen nur vom Besitzer.
+  Neue Version = `Info.plist` + `Changelog.json` erhöhen und mitcommitten.
 - Projektdatei: eine JSON-Datei `.nimblecut` mit Verweisen auf die Originale (absoluter + relativer Pfad zur
   Projektdatei). Neue Felder immer mit `decodeIfPresent` und Standardwert lesen, damit alte Projekte weiter laden.
 - Commits mit Trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.

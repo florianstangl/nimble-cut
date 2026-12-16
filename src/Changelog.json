@@ -1,0 +1,35 @@
+[
+  {
+    "version": "0.3",
+    "date": "2026-12",
+    "summary": "Musik wird automatisch leiser, wenn jemand spricht. Neu: Stille kürzen, Knöpfe für alles, größere Spuren.",
+    "items": [
+      { "type": "neu", "text": "Musik leiser: Die Musikspur wird von selbst leiser, solange jemand spricht (Stärke einstellbar). Die Kurve ist in der Musikspur zu sehen." },
+      { "type": "neu", "text": "Stille kürzen: lange Pausen zwischen den Sätzen auf eine wählbare Länge kürzen, mit roter Vorschau vorher." },
+      { "type": "neu", "text": "Alle Funktionen als beschriftete Knöpfe in der oberen Leiste, Spur-Befehle über „⋯“ am Spurkopf." },
+      { "type": "neu", "text": "Spuren unten am Spurkopf aufziehen – größer und besser lesbar. Unter der letzten Spur: „Spur hinzufügen“." },
+      { "type": "besser", "text": "Magnet einschalten schließt vorhandene Lücken. Einzelne Spur zusammenschieben: „Lücken dieser Spur schließen“." },
+      { "type": "behoben", "text": "Die Hand über der Lautstärke-Linie flackert beim Abspielen nicht mehr." }
+    ]
+  },
+  {
+    "version": "0.2",
+    "date": "2026-12",
+    "summary": "Großes Plus zum Anfangen, Einstellungen mit Speicherordner, neues Symbol.",
+    "items": [
+      { "type": "neu", "text": "Leere Zeitleiste zeigt ein großes Plus – ein Klick öffnet die Dateiauswahl." },
+      { "type": "neu", "text": "Einstellungen (Zahnrad oder ⌘,): Speicherordner für Projekte und Exporte, Versionszeile unten." },
+      { "type": "neu", "text": "Neues App-Symbol: Nimbles drei Punkte in Bernstein." }
+    ]
+  },
+  {
+    "version": "0.1",
+    "date": "2026-12",
+    "summary": "Erste Fassung: Podcast-Schnitt mit Magnet, Lautstärke-Linie und Export auf −16 LUFS.",
+    "items": [
+      { "type": "neu", "text": "Aufnahmen hineinziehen (WAV, M4A, MP3, AIFF, Videos nur mit Ton), schneiden, löschen, verschieben, Lautstärke im Clip ziehen." },
+      { "type": "neu", "text": "Magnet hält alle Spuren synchron; ⌘Z für alles; Projekte mit Autosave." },
+      { "type": "neu", "text": "Export als M4A oder WAV, Lautheit auf −16 LUFS angeglichen." }
+    ]
+  }
+]

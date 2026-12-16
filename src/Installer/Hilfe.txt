@@ -1,0 +1,41 @@
+NIMBLE CUT – Podcast-Schnitt am Mac
+Kostenlos, ohne Account, ohne Tracking · alles bleibt auf deinem Mac
+
+1. INSTALLIEREN
+Nimble Cut auf den Ordner „Programme“ ziehen (im DMG-Fenster).
+Gibt es schon eine ältere Fassung: „Ersetzen“ wählen. Projekte und
+Einstellungen bleiben erhalten.
+
+2. BEIM ERSTEN START FREISCHALTEN (einmalig)
+Nimble Cut ist nicht bei Apple registriert. macOS blockiert die App deshalb
+beim ersten Öffnen und meldet: „Nimble Cut“ wurde nicht geöffnet.
+
+   a) Auf „Fertig“ klicken.
+   b) Systemeinstellungen öffnen → „Datenschutz & Sicherheit“ →
+      ganz nach unten scrollen.
+   c) Bei „Nimble Cut wurde blockiert …“ auf „Dennoch öffnen“ klicken und
+      mit Passwort oder Touch ID bestätigen.
+
+Danach öffnet sich Nimble Cut wie jede andere App.
+
+KLAPPT DAS NICHT? (Notfallweg über das Terminal)
+Terminal öffnen (⌘ + Leertaste, „Terminal“ tippen, Enter), diese Zeile
+hineinkopieren und Enter drücken:
+
+pkill -9 -x NimbleCut; xattr -cr "/Applications/Nimble Cut.app"; open -a "Nimble Cut"
+
+Der Befehl beendet einen hängenden Startversuch und entfernt nur den Vermerk
+„aus dem Internet geladen“ an Nimble Cut. An deinem Mac wird nichts verstellt.
+
+3. LOSLEGEN
+• Aufnahmen ins Fenster ziehen oder auf das große Plus klicken.
+• Leertaste spielt ab, S schneidet, ⌫ löscht. Alles lässt sich mit ⌘Z
+  zurücknehmen – deine Originaldateien werden nie verändert.
+• „Exportieren“ legt eine fertige Datei für Spotify & Co. an (−16 LUFS).
+
+NEUE VERSION
+Neue DMG laden, Nimble Cut wieder auf „Programme“ ziehen und ersetzen.
+
+KONTAKT
+Fragen, Ideen oder Fehler: kontakt.leben-offroad.de/kontakt.php
+© Leben Offroad · leben-offroad.de

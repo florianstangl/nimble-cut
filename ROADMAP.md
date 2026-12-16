@@ -48,4 +48,5 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
       „In Nimble Cut öffnen“ für Aufnahmen aus Nimble
 - [x] Eigenes GitHub-Repo `florianstangl/nimble-cut` (privat) (0.3)
 - [ ] Vor dem Öffentlichstellen: README mit Screenshot, LICENSE (MIT), SECURITY.md
-- [ ] Release-Ablauf wie bei Nimble (DMG, Signatur, Update-Suche)
+- [x] Release-Ablauf wie bei Nimble: DMG, „Nimble Signatur“, über das Release-Werkzeug (0.3)
+- [ ] Update-Suche in der App (wie Nimbles `UpdateCheck`; braucht öffentliche Releases)
