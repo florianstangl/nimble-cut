@@ -45,6 +45,7 @@ final class ProjectModel: ObservableObject {
             self?.objectWillChange.send()
             self?.refreshMix()
         }
+        library.onSamples = { [weak self] in self?.objectWillChange.send() }
     }
 
     var displayName: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Unbenannt" }
@@ -203,7 +204,9 @@ final class ProjectModel: ObservableObject {
         let tracks = selectedTracks.isEmpty ? Set(project.tracks.map(\.id)) : selectedTracks
         var created: [UUID] = []
         if !change({ created = Edit.split(&$0, at: t, tracks: tracks) }) {
-            show("An der Abspiellinie liegt auf den gewählten Spuren kein Clip zum Teilen.")
+            let lockedOnly = project.tracks.filter { tracks.contains($0.id) }.allSatisfy(\.locked)
+            show(lockedOnly ? "Die gewählte Spur ist gesperrt – erst das Schloss am Spurkopf öffnen."
+                            : "An der Abspiellinie liegt auf den gewählten Spuren kein Clip zum Teilen.")
         }
         _ = created
     }
@@ -214,7 +217,11 @@ final class ProjectModel: ObservableObject {
             show("Erst einen Clip anklicken (⌘-Klick für mehrere), dann ⌫.")
             return
         }
-        let ids = selectedClips
+        let ids = project.editable(selectedClips)
+        guard !ids.isEmpty else {
+            show("Diese Spur ist gesperrt – erst das Schloss am Spurkopf öffnen.")
+            return
+        }
         let removed = project.allClips.filter { ids.contains($0.id) }.map(\.range)
         var closed: [ClosedRange<Double>] = []
         change { closed = Edit.delete(&$0, clips: ids) }
@@ -246,7 +253,7 @@ final class ProjectModel: ObservableObject {
         }
         movePlayhead(for: closed)
         let saved = closed.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
-        let blocked = project.tracks.contains { !Edit.gaps(in: $0).isEmpty }
+        let blocked = project.tracks.contains { !$0.locked && !Edit.gaps(in: $0).isEmpty }
         var text = closed.isEmpty ? "Magnet an." : "Magnet an: \(closed.count == 1 ? "1 Lücke" : "\(closed.count) Lücken") geschlossen (\(TimeText.short(saved)))."
         if blocked {
             text += " Wo eine andere Spur weiterläuft, bleibt die Lücke – Rechtsklick auf den Spurkopf → „Lücken dieser Spur schließen“."
@@ -294,7 +301,11 @@ final class ProjectModel: ObservableObject {
         Pauses.find(project, peaks: library.peaks, longerThan: longerThan, keep: keep)
     }
 
-    /// Schneidet die Pausen auf allen Spuren heraus (ein ⌘Z-Schritt)
+    /// Spuren, auf denen „Stille kürzen“ schneidet: alle Stimmen gemeinsam (bleiben synchron), Musik läuft weiter.
+    /// Gesperrte Spuren bleiben unverändert.
+    var pauseTracks: Set<UUID> { Set(project.tracks.filter { $0.kind == .voice && !$0.locked }.map(\.id)) }
+
+    /// Schneidet die Pausen aus den Stimmen-Spuren heraus (ein ⌘Z-Schritt)
     @discardableResult
     func removePauses(longerThan: Double, keep: Double) -> Int {
         let ranges = findPauses(longerThan: longerThan, keep: keep)
@@ -303,7 +314,12 @@ final class ProjectModel: ObservableObject {
             show("Keine Pausen über \(TimeText.short(longerThan)) gefunden.")
             return 0
         }
-        change { Edit.removeTime(&$0, ranges: ranges) }
+        guard !pauseTracks.isEmpty else {
+            show("Alle Stimmen-Spuren sind gesperrt – erst ein Schloss öffnen.")
+            return 0
+        }
+        let only = pauseTracks
+        change { Edit.removeTime(&$0, ranges: ranges, only: only) }
         movePlayhead(for: ranges)
         let saved = ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
         show("\(ranges.count == 1 ? "1 Pause" : "\(ranges.count) Pausen") gekürzt – \(TimeText.short(saved)) kürzer. ⌘Z nimmt es zurück.")
@@ -321,11 +337,31 @@ final class ProjectModel: ObservableObject {
     }
 
     func setKind(_ kind: TrackKind, track id: UUID) {
-        change { p in if let i = p.tracks.firstIndex(where: { $0.id == id }) { p.tracks[i].kind = kind } }
+        change { p in if let i = p.tracks.firstIndex(where: { $0.id == id }), !p.tracks[i].locked { p.tracks[i].kind = kind } }
     }
 
     func removeTrack(_ id: UUID) {
+        if project.track(id)?.locked == true { show("Gesperrte Spur – erst das Schloss öffnen."); return }
         change { Edit.removeTrack(&$0, id) }
+    }
+
+    /// Schloss am Spurkopf (⌘Z-fähig)
+    func toggleLock(track id: UUID) {
+        guard let i = project.tracks.firstIndex(where: { $0.id == id }) else { return }
+        let lock = !project.tracks[i].locked
+        change { $0.tracks[i].locked = lock }
+        if lock { selectedClips.subtract(project.tracks[i].clips.map(\.id)) }
+        show(lock ? "„\(project.tracks[i].name)“ gesperrt: nichts lässt sich mehr schneiden, verschieben oder löschen."
+                  : "„\(project.tracks[i].name)“ wieder offen.")
+    }
+
+    /// Auge am Spurkopf: Spur aus- bzw. einblenden (⌘Z-fähig)
+    func toggleHidden(track id: UUID) {
+        guard let i = project.tracks.firstIndex(where: { $0.id == id }) else { return }
+        let hide = !project.tracks[i].hidden
+        change { $0.tracks[i].hidden = hide }
+        show(hide ? "„\(project.tracks[i].name)“ ausgeblendet: nicht zu hören, auch nicht im Export."
+                  : "„\(project.tracks[i].name)“ wieder zu hören.")
     }
 
     // MARK: Import
@@ -350,6 +386,9 @@ final class ProjectModel: ObservableObject {
             } catch {
                 problems.append((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
+        }
+        if let target, project.track(target)?.locked == true {
+            problems.append("Die Spur ist gesperrt – die Aufnahme kommt auf eine neue Spur.")
         }
         if !refs.isEmpty {
             let wasEmpty = project.isEmpty

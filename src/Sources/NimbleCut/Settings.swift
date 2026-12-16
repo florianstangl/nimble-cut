@@ -22,11 +22,15 @@ final class AppSettings: ObservableObject {
     static let trackHeightRange = 60.0...320.0
     static let defaultTrackHeight = 92.0
     private static let trackHeightKey = "trackHeight"
+    /// Höhe der Wellenform: dB (leise Stellen gut sichtbar) oder linear (laute Musik zeigt ihren Verlauf)
+    @Published private(set) var waveScale: WaveScale
+    private static let waveScaleKey = "waveScale"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let h = defaults.double(forKey: Self.trackHeightKey)
         trackHeight = h > 0 ? min(max(h, Self.trackHeightRange.lowerBound), Self.trackHeightRange.upperBound) : Self.defaultTrackHeight
+        waveScale = defaults.string(forKey: Self.waveScaleKey).flatMap(WaveScale.init(rawValue:)) ?? .db
         if let path = defaults.string(forKey: Self.saveFolderKey), !path.isEmpty {
             saveFolder = URL(fileURLWithPath: path, isDirectory: true)
         } else {
@@ -39,6 +43,12 @@ final class AppSettings: ObservableObject {
         guard v != trackHeight else { return }
         trackHeight = v
         defaults.set(v, forKey: Self.trackHeightKey)
+    }
+
+    func setWaveScale(_ scale: WaveScale) {
+        guard scale != waveScale else { return }
+        waveScale = scale
+        defaults.set(scale.rawValue, forKey: Self.waveScaleKey)
     }
 
     var isDefaultSaveFolder: Bool { saveFolder.standardizedFileURL == Self.defaultSaveFolder.standardizedFileURL }
@@ -87,7 +97,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Einstellungen"
         window.appearance = NSAppearance(named: .darkAqua)
@@ -183,11 +193,26 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 20)
 
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Wellenform").font(.system(size: 13, weight: .semibold))
+                Picker("", selection: Binding(get: { settings.waveScale }, set: { settings.setWaveScale($0) })) {
+                    ForEach(WaveScale.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(settings.waveScale.hint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+
             Spacer(minLength: 0)
 
             SettingsFooter()
         }
-        .frame(width: 520, height: 400)
+        .frame(width: 520, height: 500)
         .background(Color(nsColor: Theme.background))
         .environment(\.colorScheme, .dark)
     }
@@ -210,5 +235,25 @@ struct SettingsFooter: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .background(Color(nsColor: Theme.header))
+    }
+}
+
+/// Höhe der Wellenform
+enum WaveScale: String, CaseIterable, Sendable {
+    case db, linear
+
+    var title: String { self == .db ? "Leise Stellen betonen (dB)" : "Lautstärke-Verlauf (linear)" }
+    var hint: String {
+        self == .db ? "Gut für Sprache: Pausen und leises Sprechen sind klar zu sehen. Laute Musik wirkt dafür wie ein Block."
+                    : "Gut für laute Musik und fertig gemischte Dateien: Höhen und Tiefen der Lautstärke werden sichtbar."
+    }
+
+    /// Höhe 0…1 für einen Betrag 0…1 (nach Clip-Lautstärke)
+    func height(_ v: Float) -> CGFloat {
+        guard v > 0.0001 else { return 0 }
+        switch self {
+        case .db: return CGFloat(min(1, max(0, (20 * log10(Double(v)) + 48) / 48)))
+        case .linear: return CGFloat(min(1, v))
+        }
     }
 }

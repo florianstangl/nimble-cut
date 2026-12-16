@@ -9,7 +9,7 @@ enum Speech {
     static func ranges(_ p: Project, peaks: [UUID: Peaks], threshold: Float, bridge: Double) -> [ClosedRange<Double>] {
         var active: [ClosedRange<Double>] = []
         let step = 1 / Peaks.rate
-        for track in p.tracks where track.kind == .voice {
+        for track in p.tracks where track.kind == .voice && !track.hidden {
             for c in track.clips where c.gain > 0.01 {
                 guard let pk = peaks[c.mediaID], let values = pk.levels.first else { continue }
                 var runStart: Double?
@@ -92,8 +92,8 @@ enum Ducking {
     /// Kurve für das Projekt – nil, wenn Ducking aus ist, keine Musik- oder keine Stimmen-Spur da ist
     static func curve(_ p: Project, peaks: [UUID: Peaks]) -> DuckCurve? {
         guard p.ducking,
-              p.tracks.contains(where: { $0.kind == .music && !$0.clips.isEmpty }),
-              p.tracks.contains(where: { $0.kind == .voice && !$0.clips.isEmpty }) else { return nil }
+              p.tracks.contains(where: { $0.kind == .music && !$0.hidden && !$0.clips.isEmpty }),
+              p.tracks.contains(where: { $0.kind == .voice && !$0.hidden && !$0.clips.isEmpty }) else { return nil }
         let speech = Speech.ranges(p, peaks: peaks, threshold: threshold, bridge: bridge)
         guard !speech.isEmpty else { return nil }
         let low = Float(pow(10, min(0, p.duckingDB) / 20))

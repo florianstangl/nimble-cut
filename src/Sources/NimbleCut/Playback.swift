@@ -19,7 +19,7 @@ enum Mixer {
         guard !p.isEmpty else { return nil }
         let comp = AVMutableComposition()
         var map: [UUID: CMPersistentTrackID] = [:]
-        for track in p.tracks {
+        for track in p.tracks where !track.hidden {   // Auge zu: nicht zu hören, auch nicht im Export
             guard let target = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { continue }
             for clip in track.clips.sorted(by: { $0.start < $1.start }) {
@@ -79,18 +79,28 @@ final class Transport: ObservableObject {
     private var timeObserver: Any?
     private var rateObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    /// Abspiellinie wird gezogen: der Ton folgt langsam der Maus (siehe `beginScrub`)
+    private(set) var isScrubbing = false
+    private var scrubTarget: Double = 0
+    private var scrubTimer: Timer?
+    private var scrubWasPlaying = false
+    /// So weit (s) läuft der Ton beim Ziehen der Maus hinterher – je kleiner, desto schneller holt er auf
+    static let scrubLag = 0.2
 
     init() {
         player.actionAtItemEnd = .pause
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, self.player.rate != 0, t.isNumeric else { return }
+                guard let self, self.player.rate != 0, !self.isScrubbing, t.isNumeric else { return }
                 self.time = min(max(0, t.seconds), self.duration)
             }
         }
         rateObservation = player.observe(\.rate, options: [.new]) { [weak self] player, _ in
             let rate = player.rate
-            Task { @MainActor in self?.isPlaying = rate != 0 }
+            Task { @MainActor in
+                guard let self, !self.isScrubbing else { return }
+                self.isPlaying = rate != 0
+            }
         }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
                                                              object: nil, queue: .main) { [weak self] note in
@@ -117,6 +127,9 @@ final class Transport: ObservableObject {
         if let build {
             let item = AVPlayerItem(asset: build.composition)
             item.audioMix = build.audioMix
+            // Bandmaschinen-Art: langsamer = tiefer. Bleibt beim Ziehen der Abspiellinie verständlich und
+            // erlaubt sehr kleine Geschwindigkeiten (bei 1× klingt es wie immer).
+            item.audioTimePitchAlgorithm = .varispeed
             player.replaceCurrentItem(with: item)
         } else {
             player.replaceCurrentItem(with: nil)
@@ -148,4 +161,60 @@ final class Transport: ObservableObject {
         time = min(max(0, t), max(duration, 0))
         player.seek(to: Mixer.time(time), toleranceBefore: .zero, toleranceAfter: .zero)
     }
+
+    // MARK: Abspiellinie ziehen (Scrubbing)
+
+    /// Ziehen beginnt: Abspielen hält an, ab jetzt folgt der Ton der Maus. Die Linie steht immer genau an der Maus,
+    /// der Ton läuft hinterher – je langsamer man zieht, desto langsamer (bis 0,1×). Rückwärts springt er kurz
+    /// vor die neue Stelle und spielt bis zu ihr.
+    func beginScrub(at t: Double) {
+        guard !isScrubbing else { return }
+        scrubWasPlaying = isPlaying
+        player.pause()
+        isScrubbing = true
+        seek(to: t)
+        scrubTarget = time
+        scrubTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scrubTick() }
+        }
+    }
+
+    func scrub(to t: Double) {
+        guard isScrubbing, player.currentItem != nil else { seek(to: t); return }
+        let target = min(max(0, t), max(duration, 0))
+        let current = player.currentTime().isNumeric ? player.currentTime().seconds : time
+        if target < current - 0.03 {
+            player.seek(to: Mixer.time(max(0, target - 0.12)), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        scrubTarget = target
+        time = target
+    }
+
+    /// Ziehen endet: Ton hält genau an der Linie an; lief vorher die Wiedergabe, geht sie von hier aus weiter.
+    func endScrub() {
+        guard isScrubbing else { return }
+        scrubTimer?.invalidate()
+        scrubTimer = nil
+        player.pause()
+        player.rate = 0
+        isScrubbing = false
+        seek(to: scrubTarget)
+        isPlaying = false
+        if scrubWasPlaying { play() }
+    }
+
+    /// Geschwindigkeit nachführen: Abstand zur Maus / Verzug, begrenzt auf 0,1×–2×
+    private func scrubTick() {
+        guard isScrubbing, player.currentItem != nil, player.currentTime().isNumeric else { return }
+        let ahead = scrubTarget - player.currentTime().seconds
+        if ahead > 0.004 {
+            let rate = Float(min(2, max(0.1, ahead / Self.scrubLag)))
+            if abs(player.rate - rate) > 0.03 { player.rate = rate }
+        } else if player.rate != 0 {
+            player.rate = 0
+        }
+    }
+
+    /// Aktuelle Geschwindigkeit beim Ziehen (Prüfprogramm)
+    var scrubRate: Float { isScrubbing ? player.rate : 0 }
 }

@@ -31,6 +31,14 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [x] Magnet einschalten schließt vorhandene Lücken; „Lücken dieser Spur schließen“ am Spurkopf (0.3)
 - [x] Alle Funktionen als beschriftete Knöpfe in der oberen Leiste, Spur-Menü per „⋯“ (0.3)
 
+## Rückmeldungen nach 0.3 (0.4)
+- [x] Abspiellinie ziehen = Ton läuft langsam mit (Schnittstelle zwischen zwei Wörtern finden) (0.4)
+- [x] Feinere Wellenform: Zoom bis zu einzelnen Schwingungen, Lineal in ms; Ansicht dB oder linear (laute MP3s) (0.4)
+- [x] Schiebebalken unten, wenn das Projekt länger ist als das Fenster (0.4)
+- [x] Stille kürzen nur auf Stimmen-Spuren, Musik bleibt ganz (0.4)
+- [x] Spurname dünner und umbrechend, voller Name beim Darüberfahren (0.4)
+- [x] Schloss (Spur sperren) und Auge (Spur ausblenden) am Spurkopf (0.4)
+
 ## Phase 2 – Podcast komfortabel (erst wenn Phase 1 steht und der Besitzer will)
 - [ ] Videospur (einfach): Video anzeigen und mitschneiden, Export als MP4 (in Phase 1 bewusst weggelassen)
 - [x] Stille kürzen: Pausen länger als X s (auf allen Stimmen still) auf Y s kürzen, Vorschau rot markiert, ein Klick (0.3)
@@ -39,7 +47,8 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [ ] Ein-/Ausblenden per Anfasser am Clip
 - [x] Musik-Ducking: Musik automatisch leiser, solange gesprochen wird; Stärke einstellbar, Kurve sichtbar (0.3)
 - [ ] „Stimme verbessern“: Hochpass, Kompressor, Limiter – ein Schalter je Spur
-- [ ] Solo/Stumm je Spur
+- [x] Stumm je Spur: Auge am Spurkopf (0.4)
+- [ ] Solo je Spur
 - [ ] Kapitelmarken (im M4A-Export)
 
 ## Phase 3 / später

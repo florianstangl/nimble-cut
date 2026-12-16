@@ -461,7 +461,7 @@ struct PausesPopover: View {
                 .font(.system(size: 12))
                 .foregroundStyle(found.isEmpty ? Color.secondary : Theme.accentColor)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Geschnitten wird auf allen Spuren gleichzeitig. Vor dem ersten und nach dem letzten Wort bleibt alles (Intro, Abspann).")
+            Text("Geschnitten wird nur auf den Stimmen-Spuren (alle gemeinsam, damit sie zusammenpassen) – Musik läuft ungeschnitten weiter. Gesperrte Spuren bleiben, wie sie sind. Vor dem ersten und nach dem letzten Wort bleibt alles.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -517,7 +517,7 @@ struct StatusBar: View {
             } else if model.isImporting {
                 Text("Dateien werden geöffnet …").foregroundStyle(.secondary)
             } else {
-                Text("Leertaste Abspielen · S Teilen · ⌫ Löschen · ⌘-Klick mehrere Spuren · Linie im Clip ziehen = Lautstärke · Spur unten aufziehen = größer")
+                Text("Leertaste Abspielen · Abspiellinie ziehen = langsam anhören · S Teilen · ⌫ Löschen · Linie im Clip ziehen = Lautstärke · Spur unten aufziehen = größer")
                     .foregroundStyle(.tertiary)
             }
             Spacer()

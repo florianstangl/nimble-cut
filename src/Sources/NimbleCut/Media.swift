@@ -184,6 +184,79 @@ enum Waveform {
     }
 }
 
+// MARK: - Echte Tonwerte für starken Zoom
+
+/// Ein Stück der Datei als einzelne Tonwerte (Kanäle gemittelt, mit Vorzeichen) – für die Ansicht, wenn die
+/// Wellenform-Spitzen (je 1/200 s) zu grob werden.
+struct SampleSlice: Sendable {
+    /// Dateizeit des ersten Werts (aus dem Zeitstempel des ersten Stücks, nicht angenommen)
+    let start: Double
+    let rate: Double
+    let values: [Float]
+    var end: Double { start + Double(values.count) / rate }
+
+    func covers(_ a: Double, _ b: Double) -> Bool { a >= start - 1e-6 && b <= end + 1e-6 }
+
+    /// Kleinster und größter Wert zwischen den Dateizeiten a und b (mindestens ein Wert)
+    func range(_ a: Double, _ b: Double) -> (lo: Float, hi: Float)? {
+        guard !values.isEmpty else { return nil }
+        let i0 = max(0, min(values.count - 1, Int(((a - start) * rate).rounded(.down))))
+        let i1 = max(i0 + 1, min(values.count, Int(((b - start) * rate).rounded(.up))))
+        var lo = values[i0], hi = values[i0]
+        for i in i0..<i1 { lo = min(lo, values[i]); hi = max(hi, values[i]) }
+        return (lo, hi)
+    }
+
+    static func read(_ media: LoadedMedia, from a: Double, to b: Double) throws -> SampleSlice {
+        let reader: AVAssetReader
+        do { reader = try AVAssetReader(asset: media.asset) } catch { throw CutError.wrap(error, "Tonwerte") }
+        let start = max(media.range.start.seconds, a), end = min(media.range.end.seconds, b)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48_000),
+                                       end: CMTime(seconds: max(start, end), preferredTimescale: 48_000))
+        let output = AVAssetReaderTrackOutput(track: media.track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        guard reader.startReading() else { throw CutError.wrap(reader.error ?? CutError(message: "unbekannt"), "Tonwerte") }
+        var values: [Float] = []
+        var first: Double?
+        var rate = 48_000.0
+        var buffer = [Float]()
+        while let sb = output.copyNextSampleBuffer() {
+            guard let fd = sb.formatDescription,
+                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fd)?.pointee,
+                  let block = CMSampleBufferGetDataBuffer(sb) else { continue }
+            if first == nil {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+                first = pts.isNumeric ? pts.seconds : start
+                if asbd.mSampleRate > 0 { rate = asbd.mSampleRate }
+                values.reserveCapacity(Int((end - start) * rate) + 1024)
+            }
+            let channels = max(1, Int(asbd.mChannelsPerFrame))
+            let count = CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size
+            if buffer.count < count { buffer = [Float](repeating: 0, count: count) }
+            buffer.withUnsafeMutableBytes { raw in
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * 4, destination: raw.baseAddress!)
+            }
+            var i = 0
+            let scale = 1 / Float(channels)
+            while i + channels <= count {
+                var sum: Float = 0
+                for k in 0..<channels { sum += buffer[i + k] }
+                values.append(sum * scale)
+                i += channels
+            }
+        }
+        if reader.status == .failed { throw CutError.wrap(reader.error ?? CutError(message: "unbekannt"), "Tonwerte") }
+        return SampleSlice(start: first ?? start, rate: rate, values: values)
+    }
+}
+
 // MARK: - Bibliothek der geöffneten Dateien eines Projekts
 
 @MainActor
@@ -195,6 +268,40 @@ final class MediaLibrary {
     private var peakTasks: [UUID: Task<Void, Never>] = [:]
     /// Wird nach jeder Änderung gerufen (neue Wellenform, Datei geladen)
     var onChange: (() -> Void)?
+    /// Echte Tonwerte für starken Zoom: je Datei das zuletzt gelesene Stück
+    private var slices: [UUID: SampleSlice] = [:]
+    private var sliceTasks: [UUID: (a: Double, b: Double, task: Task<Void, Never>)] = [:]
+    /// Neues Stück Tonwerte da (nur neu zeichnen, nichts neu mischen)
+    var onSamples: (() -> Void)?
+    /// Höchstens so viele Sekunden auf einmal lesen
+    static let maxSliceSeconds = 60.0
+
+    /// Tonwerte für die Dateizeiten a…b. Liegen sie noch nicht vor, wird ein etwas größeres Stück im Hintergrund
+    /// gelesen (bis dahin zeichnet die Zeitleiste die gröberen Spitzen).
+    func slice(_ id: UUID, from a: Double, to b: Double) -> SampleSlice? {
+        if let s = slices[id], s.covers(a, b) { return s }
+        guard let media = loaded[id] else { return nil }
+        if let pending = sliceTasks[id], pending.a <= a, pending.b >= b { return nil }
+        let span = min(b - a, Self.maxSliceSeconds / 3)
+        let ra = max(0, a - span), rb = b + span
+        sliceTasks[id]?.task.cancel()
+        let task = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { try? SampleSlice.read(media, from: ra, to: rb) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.sliceTasks[id] = nil
+            if let result {
+                self.slices[id] = result
+                self.onSamples?()
+            }
+        }
+        sliceTasks[id] = (ra, rb, task)
+        return slices[id].flatMap { $0.covers(a, b) ? $0 : nil }
+    }
+
+    /// Wartet, bis gerade gelesene Tonwerte da sind (Prüfprogramm)
+    func waitForSlices() async {
+        while let t = sliceTasks.values.first?.task { await t.value }
+    }
 
     /// Original suchen: erst der gemerkte absolute Pfad, dann relativ zur Projektdatei
     nonisolated static func resolve(_ ref: MediaRef, projectFolder: URL?) -> URL? {

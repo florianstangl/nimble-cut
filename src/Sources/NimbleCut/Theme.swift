@@ -37,6 +37,16 @@ enum TimeText {
         return tenths ? main + ",\(d)" : main
     }
 
+    /// Mit Nachkommastellen fürs Lineal bei starkem Zoom: „2:41,25“ (2 Stellen), „2:41,005“ (3 Stellen)
+    static func fine(_ t: Double, digits: Int) -> String {
+        let scale = pow(10, Double(digits))
+        let units = Int((max(0, t) * scale).rounded())
+        let whole = units / Int(scale), frac = units % Int(scale)
+        let h = whole / 3600, m = (whole / 60) % 60, s = whole % 60
+        let main = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        return main + "," + String(format: "%0\(digits)d", frac)
+    }
+
     /// Kurze Dauer: „0,8 s“, „12 s“, „1:05 min“
     static func short(_ s: Double) -> String {
         if s < 10 { return String(format: "%.1f s", s).replacingOccurrences(of: ".", with: ",") }

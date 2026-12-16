@@ -82,12 +82,18 @@ struct Track: Codable, Equatable, Identifiable, Sendable {
     var kind: TrackKind
     /// Nach Beginn sortiert, ohne Überlappung
     var clips: [Clip]
+    /// Schloss: Clips dieser Spur lassen sich nicht schneiden, verschieben, löschen oder in der Lautstärke ändern
+    var locked: Bool = false
+    /// Auge zu: Spur ist nicht zu hören (weder beim Abspielen noch im Export) und zählt nicht als Sprache
+    var hidden: Bool = false
 
-    init(id: UUID = UUID(), name: String, kind: TrackKind = .voice, clips: [Clip] = []) {
+    init(id: UUID = UUID(), name: String, kind: TrackKind = .voice, clips: [Clip] = [], locked: Bool = false, hidden: Bool = false) {
         self.id = id
         self.name = name
         self.kind = kind
         self.clips = clips
+        self.locked = locked
+        self.hidden = hidden
     }
 
     init(from decoder: Decoder) throws {
@@ -96,6 +102,8 @@ struct Track: Codable, Equatable, Identifiable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Spur"
         kind = try c.decodeIfPresent(TrackKind.self, forKey: .kind) ?? .voice
         clips = try c.decodeIfPresent([Clip].self, forKey: .clips) ?? []
+        locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
     }
 }
 
@@ -141,6 +149,11 @@ struct Project: Codable, Equatable, Sendable {
 
     func clip(_ id: UUID) -> Clip? { locate(clip: id).map { tracks[$0.track].clips[$0.clip] } }
     func trackID(ofClip id: UUID) -> UUID? { locate(clip: id).map { tracks[$0.track].id } }
+
+    /// Clips auf gesperrten Spuren
+    var lockedClips: Set<UUID> { Set(tracks.filter(\.locked).flatMap(\.clips).map(\.id)) }
+    /// Nur die Clips aus `ids`, die geändert werden dürfen (nicht auf gesperrten Spuren)
+    func editable(_ ids: Set<UUID>) -> Set<UUID> { ids.subtracting(lockedClips) }
 }
 
 // MARK: - Bearbeitungen (rein rechnerisch, ohne Oberfläche – so auch im Prüfprogramm nutzbar)
@@ -181,7 +194,7 @@ enum Edit {
     @discardableResult
     static func split(_ p: inout Project, at t: Double, tracks trackIDs: Set<UUID>) -> [UUID] {
         var created: [UUID] = []
-        for ti in p.tracks.indices where trackIDs.contains(p.tracks[ti].id) {
+        for ti in p.tracks.indices where trackIDs.contains(p.tracks[ti].id) && !p.tracks[ti].locked {
             guard let ci = p.tracks[ti].clips.firstIndex(where: { t > $0.start + epsilon && t < $0.end - epsilon }) else { continue }
             let c = p.tracks[ti].clips[ci]
             var left = c
@@ -203,7 +216,8 @@ enum Edit {
     /// mehr Ton hat. Löscht man nur auf einer Spur, während eine andere weiterläuft, bleibt die Lücke (sonst liefen
     /// die Spuren auseinander). Gibt die geschlossenen Bereiche zurück.
     @discardableResult
-    static func delete(_ p: inout Project, clips ids: Set<UUID>) -> [ClosedRange<Double>] {
+    static func delete(_ p: inout Project, clips wanted: Set<UUID>) -> [ClosedRange<Double>] {
+        let ids = p.editable(wanted)
         var freed: [ClosedRange<Double>] = []
         for ti in p.tracks.indices {
             for c in p.tracks[ti].clips where ids.contains(c.id) { freed.append(c.range) }
@@ -221,6 +235,10 @@ enum Edit {
         var gaps: [ClosedRange<Double>] = []
         for r in merge(ranges) { gaps += subtract(r, minus: occupied) }
         // Von hinten nach vorn, damit frühere Lücken ihre Lage behalten
+        // Gesperrte Spuren dürfen nicht rücken: Liegt dahinter auf einer gesperrten Spur noch ein Clip, bleibt die Lücke.
+        gaps.removeAll { gap in
+            p.tracks.contains { $0.locked && $0.clips.contains { c in c.start >= gap.upperBound - epsilon } }
+        }
         for gap in gaps.sorted(by: { $0.lowerBound > $1.lowerBound }) {
             let len = gap.upperBound - gap.lowerBound
             for ti in p.tracks.indices {
@@ -252,7 +270,7 @@ enum Edit {
 
     /// Nur auf einer Spur zusammenschieben: jeder Clip rückt an den vorigen bzw. an 0 (andere Spuren bleiben).
     static func closeGaps(_ p: inout Project, track id: UUID) {
-        guard let ti = p.tracks.firstIndex(where: { $0.id == id }) else { return }
+        guard let ti = p.tracks.firstIndex(where: { $0.id == id }), !p.tracks[ti].locked else { return }
         var t = 0.0
         let order = p.tracks[ti].clips.indices.sorted { p.tracks[ti].clips[$0].start < p.tracks[ti].clips[$1].start }
         for ci in order {
@@ -263,12 +281,13 @@ enum Edit {
 
     // MARK: Zeit herausschneiden
 
-    /// Schneidet die Bereiche auf allen Spuren heraus: Clips werden gekürzt bzw. geteilt, alles dahinter rückt auf.
-    static func removeTime(_ p: inout Project, ranges: [ClosedRange<Double>]) {
+    /// Schneidet die Bereiche heraus: Clips werden gekürzt bzw. geteilt, alles dahinter rückt auf. Nur auf den Spuren
+    /// `only` (nil = alle); gesperrte Spuren bleiben immer, wie sie sind.
+    static func removeTime(_ p: inout Project, ranges: [ClosedRange<Double>], only: Set<UUID>? = nil) {
         for r in merge(ranges).sorted(by: { $0.lowerBound > $1.lowerBound }) {
             let len = r.upperBound - r.lowerBound
             guard len > epsilon else { continue }
-            for ti in p.tracks.indices {
+            for ti in p.tracks.indices where !p.tracks[ti].locked && (only?.contains(p.tracks[ti].id) ?? true) {
                 var out: [Clip] = []
                 for c in p.tracks[ti].clips {
                     if c.end <= r.lowerBound + epsilon {
@@ -326,7 +345,9 @@ enum Edit {
 
     /// Verschiebt die Clips gemeinsam (auf ihren Spuren). Ergebnis: tatsächlich verschobene Strecke.
     @discardableResult
-    static func move(_ p: inout Project, clips ids: Set<UUID>, by delta: Double) -> Double {
+    static func move(_ p: inout Project, clips wanted: Set<UUID>, by delta: Double) -> Double {
+        let ids = p.editable(wanted)
+        guard !ids.isEmpty else { return 0 }
         let d = clampDelta(p, clips: ids, delta: delta)
         guard abs(d) > 1e-9 else { return 0 }
         for ti in p.tracks.indices {
@@ -349,7 +370,8 @@ enum Edit {
     /// Einen Clip auf eine andere Spur an `start` legen – nur, wenn dort Platz ist.
     @discardableResult
     static func moveClip(_ p: inout Project, clip id: UUID, toTrack target: UUID, start: Double) -> Bool {
-        guard let (ti, ci) = p.locate(clip: id), let tt = p.tracks.firstIndex(where: { $0.id == target }) else { return false }
+        guard let (ti, ci) = p.locate(clip: id), let tt = p.tracks.firstIndex(where: { $0.id == target }),
+              !p.tracks[ti].locked, !p.tracks[tt].locked else { return false }
         var c = p.tracks[ti].clips[ci]
         let s = max(0, start)
         guard isFree(p.tracks[tt], start: s, length: c.length, ignoring: id) else { return false }
@@ -364,7 +386,7 @@ enum Edit {
 
     static func setGain(_ p: inout Project, clips ids: Set<UUID>, gain: Float) {
         let g = min(max(gain, 0), AudioGain.maximum)
-        for ti in p.tracks.indices {
+        for ti in p.tracks.indices where !p.tracks[ti].locked {
             for ci in p.tracks[ti].clips.indices where ids.contains(p.tracks[ti].clips[ci].id) {
                 p.tracks[ti].clips[ci].gain = g
             }
@@ -390,7 +412,7 @@ enum Edit {
     static func add(_ p: inout Project, media refs: [MediaRef], toTrack target: UUID?, at: Double) -> [UUID] {
         var created: [UUID] = []
         for ref in refs where p.media(ref.id) == nil { p.media.append(ref) }
-        if let target, let ti = p.tracks.firstIndex(where: { $0.id == target }) {
+        if let target, let ti = p.tracks.firstIndex(where: { $0.id == target }), !p.tracks[ti].locked {
             var t = at
             for ref in refs {
                 let s = firstFree(p.tracks[ti], from: t, length: ref.duration)
@@ -419,7 +441,7 @@ enum Edit {
     }
 
     static func removeTrack(_ p: inout Project, _ id: UUID) {
-        p.tracks.removeAll { $0.id == id }
+        p.tracks.removeAll { $0.id == id && !$0.locked }
         dropUnusedMedia(&p)
     }
 }

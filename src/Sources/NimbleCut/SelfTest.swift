@@ -288,6 +288,154 @@ enum SelfTest {
         let menuTitles = tl.trackMenu(0).items.map(\.title)
         check(menuTitles.contains("Lücken dieser Spur schließen") && menuTitles.contains("Umbenennen …"), "Knopf „⋯“ am Spurkopf: Spur-Menü")
 
+        // MARK: Schloss und Auge
+        print("— Schloss und Auge am Spurkopf")
+        let lockRect = tl.headerButtonRect(.lock, track: 0)
+        click(tl, NSPoint(x: lockRect.midX, y: lockRect.midY))
+        check(model.project.tracks[0].locked, "Schloss-Knopf sperrt die Spur")
+        let lockedBefore = model.project.tracks[0]
+        model.selectTrack(lockedBefore.id, extend: false)
+        model.transport.seek(to: 2.5)
+        model.splitAtPlayhead()
+        check(model.project.tracks[0] == lockedBefore && model.message?.contains("gesperrt") == true, "gesperrt: S teilt nicht (mit Hinweis)")
+        model.selectedClips = [lockedBefore.clips[0].id]
+        model.deleteSelection()
+        check(model.project.tracks[0] == lockedBefore, "gesperrt: ⌫ löscht nicht")
+        model.setGain(2, clips: [lockedBefore.clips[0].id])
+        check(model.project.tracks[0] == lockedBefore, "gesperrt: Lautstärke bleibt")
+        let lc = lockedBefore.clips.last!
+        let lr = tl.clipRect(lc, track: 0)
+        model.transport.seek(to: 0)
+        let lfrom = NSPoint(x: lr.minX + 30, y: lr.minY + 22)
+        drag(tl, from: lfrom, to: [NSPoint(x: lfrom.x + 30, y: lfrom.y), NSPoint(x: lfrom.x + 60, y: lfrom.y)])
+        check(model.project.tracks[0] == lockedBefore, "gesperrt: Ziehen verschiebt nichts")
+        var rt = model.project
+        Edit.removeTime(&rt, ranges: [1...2])
+        check(rt.tracks[0] == lockedBefore && rt.tracks[1] != model.project.tracks[1], "gesperrt: Herausschneiden lässt die Spur stehen")
+        var lp = Project()
+        lp.tracks = [Track(name: "A", clips: [Clip(mediaID: UUID(), start: 0, sourceIn: 0, length: 2), Clip(mediaID: UUID(), start: 5, sourceIn: 0, length: 2)], locked: true),
+                     Track(name: "B", clips: [Clip(mediaID: UUID(), start: 0, sourceIn: 0, length: 2), Clip(mediaID: UUID(), start: 5, sourceIn: 0, length: 2)])]
+        let lpBefore = lp
+        Edit.closeAllGaps(&lp)
+        check(lp == lpBefore, "Magnet: gesperrte Spur rückt nicht, die Lücke bleibt (Spuren bleiben synchron)")
+        lp.tracks[0].locked = false
+        Edit.closeAllGaps(&lp)
+        check(lp.duration == 4, "entsperrt: Lücke schließt sich")
+        click(tl, NSPoint(x: lockRect.midX, y: lockRect.midY))
+        check(!model.project.tracks[0].locked, "zweiter Klick entsperrt")
+
+        let tracksPlayed = model.build?.composition.tracks(withMediaType: .audio).count ?? 0
+        let eyeRect = tl.headerButtonRect(.eye, track: 2)
+        click(tl, NSPoint(x: eyeRect.midX, y: eyeRect.midY))
+        check(model.project.tracks[2].hidden, "Auge-Knopf blendet die Spur aus")
+        check(model.build?.composition.tracks(withMediaType: .audio).count == tracksPlayed - 1, "ausgeblendet: nicht zu hören")
+        check((try? model.makeBuild())??.composition.tracks(withMediaType: .audio).count == tracksPlayed - 1, "ausgeblendet: nicht im Export")
+        click(tl, NSPoint(x: eyeRect.midX, y: eyeRect.midY))
+        check(!model.project.tracks[2].hidden && model.build?.composition.tracks(withMediaType: .audio).count == tracksPlayed,
+              "zweiter Klick blendet wieder ein")
+        let titles = tl.trackMenu(0).items.map(\.title)
+        check(titles.contains { $0.hasPrefix("Sperren") } && titles.contains { $0.hasPrefix("Ausblenden") }, "Sperren/Ausblenden auch im Spur-Menü")
+
+        // Langer Dateiname: mehrere Zeilen im Spurkopf statt abgeschnitten
+        let longName = "2026-11-03 DJI Mic Mini Interview mit Anna am See Teil 2"
+        model.renameTrack(lockedBefore.id, to: longName)
+        let nl = tl.nameLayout(model.project.tracks[0], index: 0)
+        check(nl.usedHeight > nl.lineHeight * 1.5, "langer Name bricht um (\(Int(nl.usedHeight / nl.lineHeight)) Zeilen)")
+
+        // MARK: Abspiellinie ziehen (langsam anhören)
+        print("— Abspiellinie ziehen")
+        tl.zoomToFit()
+        tl.mouseDown(with: mouse(.leftMouseDown, tl, NSPoint(x: tl.x(4), y: 10)))
+        check(model.transport.isScrubbing && abs(model.transport.time - 4) < 0.05, "Lineal greifen: Linie springt hin")
+        var fastRate: Float = 0
+        for k in 1...20 {
+            tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(4 + 0.05 * Double(k)), y: 10)))
+            await sleep(0.05)
+            fastRate = max(fastRate, model.transport.scrubRate)
+        }
+        check(abs(model.transport.time - 5) < 0.02, "Linie folgt der Maus (\(String(format: "%.2f", model.transport.time)) s)")
+        check(fastRate > 0.4 && fastRate <= 2, String(format: "zügig ziehen: Ton läuft mit (bis %.2f×)", fastRate))
+        var slowRate: Float = 0
+        var slowMax: Float = 0
+        for k in 1...30 {
+            tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(5 + 0.01 * Double(k)), y: 10)))
+            await sleep(0.05)
+            slowMax = max(slowMax, model.transport.scrubRate)
+            if k > 10 { slowRate = max(slowRate, model.transport.scrubRate) }
+        }
+        check(slowRate > 0.05 && slowRate < 0.5, String(format: "langsam ziehen: Ton läuft langsam (%.2f×)", slowRate))
+        await sleep(0.8)
+        check(model.transport.scrubRate == 0, "Maus steht: Ton steht")
+        let heard = model.transport.player.currentTime().seconds
+        check(abs(heard - 5.3) < 0.06, String(format: "Ton hat bis zur Linie aufgeholt (%.2f s)", heard))
+        tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: tl.x(4.5), y: 10)))
+        check(abs(model.transport.time - 4.5) < 0.02, "rückwärts ziehen: Linie folgt")
+        tl.mouseUp(with: mouse(.leftMouseUp, tl, NSPoint(x: tl.x(4.5), y: 10)))
+        check(!model.transport.isScrubbing && !model.transport.isPlaying && abs(model.transport.time - 4.5) < 0.02,
+              "loslassen: steht genau an der Linie")
+        // Linie über einem Clip greifen: zieht die Linie, nicht den Clip
+        model.transport.seek(to: 10)
+        let projBefore = model.project
+        let overClip = NSPoint(x: tl.x(10) + 2, y: tl.trackTop(1) + 20)
+        tl.mouseDown(with: mouse(.leftMouseDown, tl, overClip))
+        let grabbed = model.transport.isScrubbing
+        tl.mouseDragged(with: mouse(.leftMouseDragged, tl, NSPoint(x: overClip.x + 40, y: overClip.y)))
+        tl.mouseUp(with: mouse(.leftMouseUp, tl, NSPoint(x: overClip.x + 40, y: overClip.y)))
+        check(grabbed && model.project == projBefore && model.transport.time > 10.5, "Linie über einem Clip greifen: Linie wandert, Clip bleibt")
+        // Abspielen läuft nach dem Ziehen weiter
+        model.transport.play()
+        tl.mouseDown(with: mouse(.leftMouseDown, tl, NSPoint(x: tl.x(8), y: 10)))
+        check(!model.transport.isPlaying || model.transport.isScrubbing, "beim Ziehen hält die Wiedergabe an")
+        tl.mouseUp(with: mouse(.leftMouseUp, tl, NSPoint(x: tl.x(8), y: 10)))
+        check(model.transport.isPlaying, "nach dem Loslassen spielt es von dort weiter")
+        model.transport.pause()
+
+        // MARK: Schiebebalken
+        print("— Schiebebalken")
+        tl.zoomToFit()
+        tl.layoutScrollBar()
+        check(tl.scrollBar.isHidden, "passt alles ins Fenster: kein Schiebebalken")
+        tl.zoom(by: 8)
+        tl.layoutScrollBar()
+        check(!tl.scrollBar.isHidden && tl.scrollBar.frame.minY >= tl.bounds.height - TimelineMetrics.scrollBarHeight - 0.5,
+              "länger als das Fenster: Schiebebalken unten")
+        let thumb = tl.scrollBar.thumbRect
+        check(thumb.width < tl.scrollBar.bounds.width / 4, "Griff zeigt den sichtbaren Teil (\(Int(thumb.width)) pt)")
+        drag(tl.scrollBar, from: NSPoint(x: thumb.midX, y: thumb.midY), to: [NSPoint(x: tl.scrollBar.bounds.maxX, y: thumb.midY)])
+        check(abs(tl.scrollT - tl.maxScrollT) < 0.01 && tl.scrollT > 0, String(format: "Griff nach rechts: ans Ende geblättert (%.1f s)", tl.scrollT))
+        click(tl.scrollBar, NSPoint(x: 10, y: thumb.midY))
+        check(tl.scrollT < 0.5, "Klick links: an den Anfang")
+
+        // MARK: Ganz nah: echte Tonwerte
+        print("— Wellenform ganz nah")
+        let sineID = model.project.media.first { $0.name == "Musik Intro.wav" }!.id
+        _ = model.library.slice(sineID, from: 20, to: 20.05)
+        await model.library.waitForSlices()
+        if let sl = model.library.slice(sineID, from: 20, to: 20.05) {
+            check(sl.rate == 44_100, "Tonwerte in der Abtastrate der Datei (\(Int(sl.rate)) Hz)")
+            let i0 = Int((20 - sl.start) * sl.rate), i1 = Int((20.05 - sl.start) * sl.rate)
+            var crossings = 0
+            for i in (i0 + 1)..<i1 where (sl.values[i - 1] < 0) != (sl.values[i] < 0) { crossings += 1 }
+            check(abs(crossings - 44) <= 2, "440-Hz-Ton: einzelne Schwingungen sichtbar (\(crossings) Nulldurchgänge in 50 ms)")
+            let peak = sl.values[i0..<i1].map(abs).max() ?? 0
+            check(abs(peak - 0.25) < 0.01, String(format: "Höhe stimmt (%.3f)", peak))
+        } else {
+            check(false, "Tonwerte für starken Zoom gelesen")
+        }
+        tl.setZoom(TimelineMetrics.maxPxPerSec, anchorX: tl.x(20))
+        check(tl.pxPerSec == TimelineMetrics.maxPxPerSec, "Zoom bis \(Int(TimelineMetrics.maxPxPerSec)) Punkte je Sekunde")
+        check(TimeText.fine(161.005, digits: 3) == "2:41,005" && TimeText.fine(161.3, digits: 2) == "2:41,30",
+              "Lineal ganz nah in Millisekunden (2:41,005)")
+        _ = tl.bitmapImageRepForCachingDisplay(in: tl.bounds).map { tl.cacheDisplay(in: tl.bounds, to: $0) }
+        await model.library.waitForSlices()
+        snapshot(window.contentView!, folder.appendingPathComponent("welle-nah.png"))
+        AppSettings.shared.setWaveScale(.linear)
+        check(AppSettings(defaults: UserDefaults(suiteName: suiteName)!).waveScale == .linear, "Wellenform linear: bleibt gespeichert")
+        check(WaveScale.linear.height(0.5) == 0.5 && WaveScale.db.height(0.5) > 0.85, "linear zeigt laute Stellen deutlicher abgestuft als dB")
+        tl.zoomToFit()
+        snapshot(window.contentView!, folder.appendingPathComponent("zeitleiste-linear.png"))
+        AppSettings.shared.setWaveScale(.db)
+
         // Bild der Zeitleiste zum Ansehen
         tl.zoomToFit()
         model.selectedClips = [model.project.tracks[0].clips[0].id]
@@ -422,6 +570,10 @@ enum SelfTest {
         check(dk.duckCurve == nil, "ausgeschaltet: keine Absenkung")
         dk.undo()
         check(dk.duckCurve != nil, "⌘Z schaltet es wieder ein")
+        dk.toggleHidden(track: dk.project.tracks[0].id)
+        check(dk.duckCurve == nil, "Stimme ausgeblendet: Musik bleibt laut")
+        dk.undo()
+        check(dk.duckCurve != nil, "eingeblendet: Musik wird wieder leiser")
         dk.setDuckingDB(-24)
         check(abs(Double(dk.duckCurve?.points.map(\.g).min() ?? 1) - pow(10, -24.0 / 20)) < 0.001, "Stärke einstellbar (−24 dB)")
 
@@ -433,19 +585,23 @@ enum SelfTest {
         await ps.library.waitForPeaks()
         let durA = ps.project.duration
         let annaEnd = ps.project.tracks[0].clips[0].end
+        let musicBefore = ps.project.tracks[1]
         let found = ps.findPauses(longerThan: 1.0, keep: 0.4)
         check(found.count == 2, "zwei lange Pausen gefunden (\(found.count))")
         check(found.allSatisfy { $0.upperBound - $0.lowerBound > 1.8 && $0.upperBound <= annaEnd }, "Pausen liegen zwischen den Sätzen")
         let saved = found.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
         ps.removePauses(longerThan: 1.0, keep: 0.4)
-        check(abs(ps.project.duration - (durA - saved)) < 0.01, String(format: "Projekt um %.1f s kürzer", saved))
+        check(abs(ps.project.tracks[0].clips.last!.end - (annaEnd - saved)) < 0.01, String(format: "Stimme um %.1f s kürzer", saved))
         let annaParts = ps.project.tracks[0].clips
         check(annaParts.count == 3 && zip(annaParts, annaParts.dropFirst()).allSatisfy { abs($0.end - $1.start) < 1e-6 },
               "Stimme in drei Teilen, nahtlos")
-        check(ps.project.tracks[1].clips.count == 3, "Musik an denselben Stellen geschnitten (Spuren synchron)")
+        check(ps.project.tracks[1] == musicBefore, "Musik bleibt ungeschnitten (läuft unter der Stimme weiter)")
         check(ps.findPauses(longerThan: 1.0, keep: 0.4).isEmpty, "danach keine langen Pausen mehr")
         ps.undo()
         check(abs(ps.project.duration - durA) < 1e-9 && ps.project.tracks[0].clips.count == 1, "⌘Z holt die Pausen zurück")
+        ps.toggleLock(track: ps.project.tracks[0].id)
+        check(ps.removePauses(longerThan: 1.0, keep: 0.4) == 0 && ps.project.tracks[0].clips.count == 1, "gesperrte Stimme: nichts gekürzt")
+        ps.undo()
 
         // MARK: Magnet einschalten schließt Lücken
         print("— Magnet beim Einschalten")

@@ -16,7 +16,7 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   `~/Library/Caches/de.florian.nimblecut`. Offline, ohne Account, ohne Tracking, ohne Netzzugriff.
 - Schrift: macOS-Systemschrift (SF) statt Barlow Condensed.
 - Footer-Pflicht: Versionszeile unten im Einstellungsfenster (Zahnrad oben rechts bzw. ⌘,) und im Fenster
-  „Über Nimble Cut“: „leben-offroad.de · v0.3 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
+  „Über Nimble Cut“: „leben-offroad.de · v0.4 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
   Arbeitsfenster.
 - Originaldateien werden **nie** verändert: Schnitte, Lautstärke, Verschiebungen sind nur Angaben im Projekt.
 - Kein Apple-Entwicklerkonto; lokale Signatur (ad hoc oder „Nimble Lokal“, falls vorhanden).
@@ -33,7 +33,9 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   Unter der letzten Spur immer eine Zeile „Spur hinzufügen“ (kleines Plus). Ducking-Kurve als Bernstein-Linie in Musikspuren,
   Vorschau „Stille kürzen“ rot (`Theme.missing`).
 - Alle Funktionen haben einen beschrifteten Knopf in der oberen Leiste (`BarButton`: Symbol + Wort, eingeschaltet in
-  Bernstein) – das Menü oben ist nur zusätzlich da. Spur-Befehle über „⋯“ am Spurkopf (gleiches Menü wie Rechtsklick).
+  Bernstein) – das Menü oben ist nur zusätzlich da. Spurkopf unten: Auge (ausblenden), Schloss (sperren), „⋯“
+  (gleiches Menü wie Rechtsklick); aktiv = Bernstein. Spurname in normaler Schrift, umbrechend (bis 4 Zeilen), voller
+  Name als Hinweis. Gesperrte Clips: gestrichelter Bernstein-Rand + Schloss; ausgeblendete Spuren blass.
   Der Besitzer sieht nicht mehr so gut: lieber größer und beschriftet als knapp.
 
 ## Bauen
@@ -91,12 +93,21 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   Wellen neu zeichnet. Tasten ohne ⌘ in `handleKey` (Leertaste, S, ⌫, M, ←/→, esc). Mauszeiger nur über
   Zeiger-Bereiche (`resetCursorRects`, neu in `viewWillDraw`) – `NSCursor.set` im Mausweg flackerte beim Abspielen.
   Spurhöhe: Unterkante greifen (alle Spuren gleich hoch, `AppSettings.trackHeight`), Schrift im Spurkopf wächst mit.
+  Abspiellinie ziehen (Lineal, ±6 pt um die Linie, freie Stelle, gesperrter Clip) = `Transport.beginScrub/scrub/endScrub`:
+  Linie steht an der Maus, der Ton läuft mit Verzug hinterher (Geschwindigkeit = Abstand/0,2 s, 0,1×–2×, Varispeed).
+  Wellenform: bis 400 pt/s Spitzen (1/200 s), darüber echte Tonwerte (`SampleSlice`, im Hintergrund gelesen,
+  `MediaLibrary.slice`), Zoom bis 24 000 pt/s, Lineal dann in Millisekunden. Höhe nach `AppSettings.waveScale`
+  (dB oder linear). Schiebebalken unten (`TimelineScrollBar`), nur wenn das Projekt nicht ins Fenster passt.
 - `EditorWindow.swift` – Fenster (`EditorWindow` leitet Tasten ohne ⌘ an die Zeitleiste, außer in Textfeldern),
   obere Leiste/Statuszeile (SwiftUI), Export-Dialog, Menübefehle über die Responder-Kette (`cut…:`).
 - `Automation.swift` – `Speech.ranges` (Sprache aus den Wellenform-Spitzen der Stimmen-Spuren, kurze Lücken überbrückt),
   `Ducking.curve` → `DuckCurve` (Musik −15 dB unter Sprache, Vorlauf 0,35 s, Rückkehr 0,9 s; je Projekt `ducking`/
   `duckingDB`), `Pauses.find` (Pausen zwischen dem ersten und letzten Wort, auf allen Stimmen still; Intro/Abspann bleiben).
-  Herausschneiden über `Edit.removeTime` auf allen Spuren. Die Mischung nimmt Lautstärke-Verläufe (`AudioGain.Segment`).
+  Herausschneiden über `Edit.removeTime(only:)` nur auf den Stimmen-Spuren (gemeinsam), Musik läuft weiter.
+  Die Mischung nimmt Lautstärke-Verläufe (`AudioGain.Segment`).
+- Spur `locked` (Schloss): alle `Edit`-Funktionen lassen gesperrte Spuren unverändert; der Magnet schließt eine Lücke nur,
+  wenn dahinter keine gesperrte Spur Clips hat (sonst liefen Spuren auseinander). Spur `hidden` (Auge): nicht in der
+  Zusammenstellung (Abspielen und Export), zählt nicht als Sprache (Ducking, Pausen).
 - `Settings.swift` – `AppSettings` (UserDefaults; Spurhöhe für alle Spuren, Speicherordner, Standard Dokumente/Nimble Cut, den „Sichern unter“
   und „Exportieren“ vorschlagen, wird erst beim Sichern angelegt), Einstellungsfenster mit Footer-Zeile. Prüfprogramme
   setzen `AppSettings.shared` auf eine eigene UserDefaults-Domäne.

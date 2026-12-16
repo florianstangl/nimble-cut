@@ -3,7 +3,7 @@ import Combine
 
 /// Maße der Zeitleiste
 enum TimelineMetrics {
-    static let headerWidth: CGFloat = 168
+    static let headerWidth: CGFloat = 196
     static let rulerHeight: CGFloat = 26
     static let trackGap: CGFloat = 4
     /// Abstand der Lautstärke-Linie zum Clip-Rand (oben/unten)
@@ -11,7 +11,8 @@ enum TimelineMetrics {
     /// So nah (Punkte) muss man an die Linie, um sie zu greifen
     static let gainGrab: CGFloat = 5
     static let minPxPerSec = 0.02
-    static let maxPxPerSec = 2_000.0
+    /// Ganz nah: einzelne Tonwerte sichtbar (48 kHz ≈ 2 Werte je Punkt)
+    static let maxPxPerSec = 24_000.0
     /// Einrasten (Magnet) in Bildpunkten
     static let snapDistance: CGFloat = 8
     /// Großes Plus in der leeren Zeitleiste
@@ -20,18 +21,30 @@ enum TimelineMetrics {
     static let addRowHeight: CGFloat = 48
     /// Greifzone an der Unterkante einer Spur zum Aufziehen
     static let resizeGrab: CGFloat = 4
+    /// Schiebebalken unten
+    static let scrollBarHeight: CGFloat = 16
+    /// So nah (Punkte) an der Abspiellinie greift man sie zum Ziehen
+    static let playheadGrab: CGFloat = 6
+    /// Knöpfe im Spurkopf
+    static let headerButtonSize = NSSize(width: 30, height: 24)
+}
+
+/// Knöpfe unten im Spurkopf
+enum HeaderButton: CaseIterable {
+    case eye, lock, menu
 }
 
 /// Die Zeitleiste: Lineal, Spurköpfe, Clips mit Wellenform und Lautstärke-Linie, Abspiellinie.
 /// Alle Bearbeitungen gehen über das `ProjectModel` (⌘Z), die Ansicht selbst hält nur Zoom und Lage.
 @MainActor
-final class TimelineView: NSView {
+final class TimelineView: NSView, NSViewToolTipOwner {
     typealias M = TimelineMetrics
     let model: ProjectModel
     private(set) var pxPerSec: Double = 40
     private(set) var scrollT: Double = 0
     private(set) var scrollY: CGFloat = 0
     private let playheadView = PlayheadView()
+    let scrollBar = TimelineScrollBar()
     private var observers: [AnyCancellable] = []
 
     private enum Drag {
@@ -48,7 +61,7 @@ final class TimelineView: NSView {
     private var dropHighlight: (track: Int?, time: Double)?
     private var hoverAdd = false
     private var hoverAddRow = false
-    private var hoverMenu: Int?
+    private var hoverButton: (track: Int, button: HeaderButton)?
     private var hoverResize: Int?
     /// Klick auf das Plus in der leeren Zeitleiste (öffnet die Dateiauswahl)
     var onAddFiles: (() -> Void)?
@@ -60,12 +73,17 @@ final class TimelineView: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 400))
         wantsLayer = true
         addSubview(playheadView)
+        scrollBar.timeline = self
+        addSubview(scrollBar)   // über der Abspiellinie
         registerForDraggedTypes([.fileURL])
         observers.append(model.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.needsDisplay = true; self?.updatePlayhead() } }
         })
         observers.append(AppSettings.shared.$trackHeight.sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.clampScroll(); self?.needsDisplay = true } }
+        })
+        observers.append(AppSettings.shared.$waveScale.sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.needsDisplay = true } }
         })
         observers.append(model.transport.$time.sink { [weak self] t in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.followPlayhead(t) } }
@@ -108,9 +126,27 @@ final class TimelineView: NSView {
         }
         return nil
     }
-    /// Knopf „⋯“ im Spurkopf (Spur-Menü)
-    func menuButtonRect(track i: Int) -> NSRect {
-        NSRect(x: M.headerWidth - 34, y: trackTop(i) + 8, width: 26, height: 22)
+    /// Knöpfe unten im Spurkopf: Auge und Schloss links, „⋯“ rechts (über dem Griff zum Aufziehen)
+    func headerButtonRect(_ b: HeaderButton, track i: Int) -> NSRect {
+        let s = M.headerButtonSize
+        let y = trackTop(i) + trackHeight - 14 - s.height
+        switch b {
+        case .eye: return NSRect(x: 10, y: y, width: s.width, height: s.height)
+        case .lock: return NSRect(x: 10 + s.width + 6, y: y, width: s.width, height: s.height)
+        case .menu: return NSRect(x: M.headerWidth - 10 - s.width, y: y, width: s.width, height: s.height)
+        }
+    }
+    func menuButtonRect(track i: Int) -> NSRect { headerButtonRect(.menu, track: i) }
+
+    func headerButton(at p: NSPoint) -> (track: Int, button: HeaderButton)? {
+        guard p.x < M.headerWidth, let i = trackIndex(at: p.y) else { return nil }
+        for b in HeaderButton.allCases where headerButtonRect(b, track: i).contains(p) { return (i, b) }
+        return nil
+    }
+
+    /// Liegt `p` (unter dem Lineal) so nah an der Abspiellinie, dass man sie greift?
+    func nearPlayhead(_ p: NSPoint) -> Bool {
+        !model.project.isEmpty && p.x > M.headerWidth && abs(p.x - x(model.transport.time)) <= M.playheadGrab
     }
     /// Zeile „Spur hinzufügen“ unter der letzten Spur
     var addRowRect: NSRect? {
@@ -131,6 +167,7 @@ final class TimelineView: NSView {
     }
     var contentHeight: CGFloat {
         M.rulerHeight + M.trackGap + CGFloat(model.project.tracks.count) * (trackHeight + M.trackGap) + M.addRowHeight + M.trackGap
+            + M.scrollBarHeight
     }
 
     func hitClip(_ p: NSPoint) -> (track: Int, clip: Clip)? {
@@ -161,8 +198,26 @@ final class TimelineView: NSView {
         updatePlayhead()
     }
 
+    /// Weiteste Stelle, bis zu der sich nach rechts blättern lässt (halbe Breite Luft hinter dem Ende)
+    var maxScrollT: Double { max(0, model.project.duration - visibleSeconds * 0.5) }
+
+    /// Lage für den Schiebebalken (Start 0…1, sichtbarer Anteil 0…1); nil = alles passt ins Fenster
+    var scrollFractions: (position: Double, visible: Double)? {
+        let maxT = maxScrollT
+        guard !model.project.isEmpty, model.project.duration > visibleSeconds * 0.98 || scrollT > 0.001, maxT > 0 else { return nil }
+        return (min(1, max(0, scrollT / maxT)), min(1, visibleSeconds / (maxT + visibleSeconds)))
+    }
+
+    /// Vom Schiebebalken: auf Lage 0…1 blättern
+    func scroll(toFraction f: Double) {
+        scrollT = min(max(0, f), 1) * maxScrollT
+        clampScroll()
+        needsDisplay = true
+        updatePlayhead()
+    }
+
     func clampScroll() {
-        let maxT = max(0, model.project.duration - visibleSeconds * 0.5)
+        let maxT = maxScrollT
         scrollT = min(max(0, scrollT), maxT)
         let maxY = max(0, contentHeight - bounds.height + 8)
         scrollY = min(max(0, scrollY), maxY)
@@ -195,6 +250,15 @@ final class TimelineView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updatePlayhead()
+        layoutScrollBar()
+    }
+
+    func layoutScrollBar() {
+        scrollBar.frame = NSRect(x: M.headerWidth, y: bounds.height - M.scrollBarHeight,
+                                 width: max(0, bounds.width - M.headerWidth), height: M.scrollBarHeight)
+        let hide = scrollFractions == nil
+        if scrollBar.isHidden != hide { scrollBar.isHidden = hide }
+        scrollBar.needsDisplay = true
     }
 
     // MARK: Abspiellinie
@@ -238,10 +302,11 @@ final class TimelineView: NSView {
             }
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(rect: lane).addClip()
+            if track.hidden { NSGraphicsContext.current?.cgContext.setAlpha(0.32) }
             for c in track.clips {
                 let r = clipRect(c, track: i)
                 guard r.maxX >= M.headerWidth, r.minX <= bounds.maxX else { continue }
-                drawClip(c, rect: r, kind: track.kind)
+                drawClip(c, rect: r, kind: track.kind, locked: track.locked)
             }
             NSGraphicsContext.restoreGraphicsState()
             drawHeader(track, index: i, top: top, selected: selected)
@@ -269,7 +334,7 @@ final class TimelineView: NSView {
         if p.tracks.isEmpty { drawEmptyState() }
     }
 
-    private func drawClip(_ c: Clip, rect r: NSRect, kind: TrackKind) {
+    private func drawClip(_ c: Clip, rect r: NSRect, kind: TrackKind, locked: Bool = false) {
         let color = Theme.color(for: kind)
         let missing = model.library.missing.contains(c.mediaID)
         let selected = model.selectedClips.contains(c.id)
@@ -277,24 +342,31 @@ final class TimelineView: NSView {
         (missing ? Theme.missing.withAlphaComponent(0.22) : color.withAlphaComponent(0.12)).setFill()
         shape.fill()
 
-        // Wellenform (dB-Skala: Pausen und Raumrauschen bleiben flach)
+        // Wellenform (Höhe nach Einstellung: dB oder linear). Ganz nah: die echten Tonwerte statt der Spitzen.
         if !missing, let peaks = model.library.peaks[c.mediaID] {
             let ctx = NSGraphicsContext.current!.cgContext
+            let scale = AppSettings.shared.waveScale
             let spp = 1 / pxPerSec
-            let level = peaks.level(forSecondsPerPixel: spp)
             let mid = r.midY, half = r.height / 2 - 4
             let x0 = max(r.minX, M.headerWidth), x1 = min(r.maxX, bounds.maxX)
-            var px = floor(x0)
             ctx.setFillColor(color.withAlphaComponent(0.85).cgColor)
-            while px < x1 {
-                let a = c.sourceIn + Double(px - r.minX) / pxPerSec
-                let v = peaks.peak(from: a, to: a + spp, level: level) * c.gain
-                if v > 0.0001 {
-                    let db = 20 * log10(Double(v))
-                    let h = CGFloat(min(1, max(0, (db + 48) / 48))) * half
-                    if h > 0.25 { ctx.fill(CGRect(x: px, y: mid - h, width: 1, height: 2 * h)) }
+            var detailed = false
+            if pxPerSec > Peaks.rate * 2, x1 > x0 {
+                let a = c.sourceIn + Double(x0 - r.minX) / pxPerSec, b = c.sourceIn + Double(x1 - r.minX) / pxPerSec
+                if let slice = model.library.slice(c.mediaID, from: a, to: b) {
+                    drawSamples(slice, clip: c, rect: r, x0: x0, x1: x1, scale: scale, color: color)
+                    detailed = true
                 }
-                px += 1
+            }
+            if !detailed {
+                let level = peaks.level(forSecondsPerPixel: spp)
+                var px = floor(x0)
+                while px < x1 {
+                    let a = c.sourceIn + Double(px - r.minX) / pxPerSec
+                    let h = scale.height(peaks.peak(from: a, to: a + spp, level: level) * c.gain) * half
+                    if h > 0.25 { ctx.fill(CGRect(x: px, y: mid - h, width: 1, height: 2 * h)) }
+                    px += 1
+                }
             }
         } else if !missing, r.width > 120 {
             text("Welle wird berechnet …", at: NSPoint(x: max(r.minX, M.headerWidth) + 8, y: r.midY - 7), size: 11,
@@ -306,7 +378,12 @@ final class TimelineView: NSView {
                                : (model.project.media(c.mediaID)?.name ?? "")
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(rect: r.insetBy(dx: 4, dy: 0)).addClip()
-            text(name, at: NSPoint(x: max(r.minX, M.headerWidth) + 7, y: r.minY + 3), size: 10,
+            var lx = max(r.minX, M.headerWidth) + 7
+            if locked {
+                symbol("lock.fill", in: NSRect(x: lx - 1, y: r.minY + 2, width: 12, height: 14), color: Theme.accent, size: 9)
+                lx += 14
+            }
+            text(name, at: NSPoint(x: lx, y: r.minY + 3), size: 11,
                  color: missing ? Theme.missing : Theme.secondaryText)
             NSGraphicsContext.restoreGraphicsState()
         }
@@ -329,7 +406,14 @@ final class TimelineView: NSView {
             text(db, at: NSPoint(x: min(r.maxX, bounds.maxX) - 52, y: gy - 15), size: 10, color: .white.withAlphaComponent(0.7))
         }
 
-        if selected {
+        if locked {
+            // gesperrt: gestrichelter Rand statt Auswahl
+            let b = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
+            b.setLineDash([5, 4], count: 2, phase: 0)
+            b.lineWidth = 1.5
+            Theme.accent.withAlphaComponent(0.55).setStroke()
+            b.stroke()
+        } else if selected {
             Theme.accent.setStroke()
             let b = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
             b.lineWidth = 2
@@ -350,30 +434,47 @@ final class TimelineView: NSView {
             Theme.accent.setFill()
             NSRect(x: 0, y: top, width: 3, height: h).fill()
         }
-        // Schrift wächst mit der Spur (große Spuren = besser lesbar)
+        // Name: normale Schrift, bis zu so vielen Zeilen, wie über den Knöpfen Platz ist; wächst mit der Spur
         let big = min(1, max(0, (h - 92) / 120))
-        let nameSize = 13 + 4 * big, kindSize = 11 + 2 * big
+        let layout = nameLayout(track, index: index)
         let color = Theme.color(for: track.kind)
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 14, y: top + 13 + nameSize / 2, width: 8, height: 8)).fill()
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: NSRect(x: 0, y: top, width: M.headerWidth - 38, height: h)).addClip()
-        text(track.name, at: NSPoint(x: 30, y: top + 10), size: nameSize, color: Theme.text, weight: .semibold)
-        var kindText = track.kind == .music ? "Musik" : "Stimme"
-        if track.kind == .music, model.duckCurve != nil { kindText += " · wird leiser" }
-        NSGraphicsContext.restoreGraphicsState()
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: NSRect(x: 0, y: top, width: M.headerWidth - 8, height: h)).addClip()
-        text(kindText, at: NSPoint(x: 30, y: top + 14 + nameSize), size: kindSize, color: Theme.secondaryText)
-        NSGraphicsContext.restoreGraphicsState()
+        color.withAlphaComponent(track.hidden ? 0.4 : 1).setFill()
+        NSBezierPath(ovalIn: NSRect(x: 12, y: layout.rect.minY + layout.lineHeight / 2 - 4, width: 8, height: 8)).fill()
+        if layout.rect.height > 0 {
+            (track.name as NSString).draw(with: layout.rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                          attributes: nameAttributes(size: layout.fontSize, dim: track.hidden))
+        }
+        // Art der Spur darunter, wenn noch Platz ist
+        let kindSize = 11 + 2 * big
+        let kindY = layout.rect.minY + layout.usedHeight + 2
+        if kindY + kindSize + 3 <= headerButtonRect(.eye, track: index).minY - 2 {
+            var kindText = track.kind == .music ? "Musik" : "Stimme"
+            if track.kind == .music, model.duckCurve != nil, !track.hidden { kindText += " · wird leiser" }
+            if track.hidden { kindText += " · ausgeblendet" }
+            if track.locked { kindText += " · gesperrt" }
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: NSRect(x: 0, y: top, width: M.headerWidth - 8, height: h)).addClip()
+            text(kindText, at: NSPoint(x: 28, y: kindY), size: kindSize, color: Theme.secondaryText)
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
-        // Knopf „⋯“ fürs Spur-Menü
-        let mb = menuButtonRect(track: index)
-        NSColor.white.withAlphaComponent(hoverMenu == index ? 0.16 : 0.07).setFill()
-        NSBezierPath(roundedRect: mb, xRadius: 6, yRadius: 6).fill()
-        NSColor.white.withAlphaComponent(hoverMenu == index ? 0.9 : 0.6).setFill()
-        for k in -1...1 {
-            NSBezierPath(ovalIn: NSRect(x: mb.midX + CGFloat(k) * 6 - 1.75, y: mb.midY - 1.75, width: 3.5, height: 3.5)).fill()
+        // Knöpfe: Auge, Schloss, „⋯“
+        for b in HeaderButton.allCases {
+            let br = headerButtonRect(b, track: index)
+            let hover = hoverButton?.track == index && hoverButton?.button == b
+            let active = (b == .eye && track.hidden) || (b == .lock && track.locked)
+            (active ? Theme.accent.withAlphaComponent(hover ? 0.32 : 0.22) : NSColor.white.withAlphaComponent(hover ? 0.16 : 0.07)).setFill()
+            NSBezierPath(roundedRect: br, xRadius: 6, yRadius: 6).fill()
+            let tint = active ? Theme.accent : NSColor.white.withAlphaComponent(hover ? 0.95 : 0.65)
+            switch b {
+            case .eye: symbol(track.hidden ? "eye.slash" : "eye", in: br, color: tint, size: 12)
+            case .lock: symbol(track.locked ? "lock.fill" : "lock.open", in: br, color: tint, size: 12)
+            case .menu:
+                tint.setFill()
+                for k in -1...1 {
+                    NSBezierPath(ovalIn: NSRect(x: br.midX + CGFloat(k) * 6 - 1.75, y: br.midY - 1.75, width: 3.5, height: 3.5)).fill()
+                }
+            }
         }
 
         // Griff unten: Spur aufziehen
@@ -387,6 +488,94 @@ final class TimelineView: NSView {
         if grip {
             Theme.accent.withAlphaComponent(0.8).setFill()
             NSRect(x: 0, y: top + h + M.trackGap / 2 - 1, width: bounds.width, height: 2).fill()
+        }
+    }
+
+    private func nameAttributes(size: CGFloat, dim: Bool) -> [NSAttributedString.Key: Any] {
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        return [.font: NSFont.systemFont(ofSize: size, weight: .regular),
+                .foregroundColor: dim ? Theme.secondaryText : Theme.text,
+                .paragraphStyle: para]
+    }
+
+    /// Wo der Spurname steht: Rechteck (so viele ganze Zeilen, wie über den Knöpfen Platz haben) und genutzte Höhe
+    func nameLayout(_ track: Track, index: Int) -> (rect: NSRect, usedHeight: CGFloat, lineHeight: CGFloat, fontSize: CGFloat) {
+        let h = trackHeight
+        let big = min(1, max(0, (h - 92) / 120))
+        let size = 13 + 4 * big
+        let font = NSFont.systemFont(ofSize: size, weight: .regular)
+        let line = ceil(font.ascender - font.descender + font.leading) + 1
+        let top = trackTop(index) + (h < 80 ? 5 : 9)
+        let room = headerButtonRect(.eye, track: index).minY - 4 - top
+        let lines = max(0, min(4, Int(floor(room / line))))
+        let width = M.headerWidth - 28 - 10
+        let rect = NSRect(x: 28, y: top, width: width, height: CGFloat(lines) * line)
+        let needed = (track.name as NSString).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                                          options: [.usesLineFragmentOrigin],
+                                                          attributes: nameAttributes(size: size, dim: false)).height
+        return (rect, min(rect.height, ceil(needed)), line, size)
+    }
+
+    /// SF-Symbol eingefärbt und mittig in `r`
+    private var symbolCache: [String: NSImage] = [:]
+    private func symbol(_ name: String, in r: NSRect, color: NSColor, size: CGFloat) {
+        let key = "\(name)|\(size)|\(color.description)"
+        let img: NSImage
+        if let cached = symbolCache[key] {
+            img = cached
+        } else {
+            let cfg = NSImage.SymbolConfiguration(pointSize: size, weight: .medium)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+            guard let made = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg) else { return }
+            symbolCache[key] = made
+            img = made
+        }
+        let sz = img.size
+        img.draw(in: NSRect(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2, width: sz.width, height: sz.height),
+                 from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    /// Ganz nah: echte Tonwerte. Mehrere Werte je Punkt → senkrechte Striche von kleinstem bis größtem Wert;
+    /// weniger → Linie durch die einzelnen Werte (ab ~6 Punkten Abstand mit Punkten).
+    private func drawSamples(_ slice: SampleSlice, clip c: Clip, rect r: NSRect, x0: CGFloat, x1: CGFloat,
+                             scale: WaveScale, color: NSColor) {
+        let ctx = NSGraphicsContext.current!.cgContext
+        let mid = r.midY, half = r.height / 2 - 4
+        func y(_ v: Float) -> CGFloat { mid - (v < 0 ? -1 : 1) * scale.height(abs(v) * c.gain) * half }
+        ctx.setFillColor(NSColor.white.withAlphaComponent(0.12).cgColor)
+        ctx.fill(CGRect(x: x0, y: mid - 0.5, width: x1 - x0, height: 1))
+        ctx.setFillColor(color.withAlphaComponent(0.9).cgColor)
+        ctx.setStrokeColor(color.withAlphaComponent(0.95).cgColor)
+        let perPx = slice.rate / pxPerSec
+        if perPx >= 1.5 {
+            let spp = 1 / pxPerSec
+            var px = floor(x0)
+            while px < x1 {
+                let a = c.sourceIn + Double(px - r.minX) / pxPerSec
+                if let (lo, hi) = slice.range(a, a + spp) {
+                    let top = y(hi), bottom = y(lo)
+                    ctx.fill(CGRect(x: px, y: min(top, bottom), width: 1, height: max(1, abs(bottom - top))))
+                }
+                px += 1
+            }
+        } else {
+            let a = c.sourceIn + Double(x0 - r.minX) / pxPerSec, b = c.sourceIn + Double(x1 - r.minX) / pxPerSec
+            let i0 = max(0, Int(((a - slice.start) * slice.rate).rounded(.down)) - 1)
+            let i1 = min(slice.values.count - 1, Int(((b - slice.start) * slice.rate).rounded(.up)) + 1)
+            guard i1 > i0 else { return }
+            let path = CGMutablePath()
+            var dots: [CGPoint] = []
+            for i in i0...i1 {
+                let t = slice.start + Double(i) / slice.rate
+                let pt = CGPoint(x: r.minX + CGFloat((t - c.sourceIn) * pxPerSec), y: y(slice.values[i]))
+                if i == i0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                dots.append(pt)
+            }
+            ctx.addPath(path)
+            ctx.setLineWidth(1.5)
+            ctx.strokePath()
+            if 1 / perPx >= 6 { for d in dots { ctx.fillEllipse(in: CGRect(x: d.x - 2, y: d.y - 2, width: 4, height: 4)) } }
         }
     }
 
@@ -459,16 +648,20 @@ final class TimelineView: NSView {
         let r = NSRect(x: 0, y: 0, width: bounds.width, height: M.rulerHeight)
         Theme.ruler.setFill()
         r.fill()
-        let steps: [Double] = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
+        let steps: [Double] = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300,
+                               600, 900, 1800, 3600]
         let step = steps.first { $0 * pxPerSec >= 80 } ?? 3600
-        var t = floor(max(0, scrollT) / step) * step
+        let digits = step < 0.01 ? 3 : step < 0.1 ? 2 : 1
+        var n = floor(max(0, scrollT) / step)
         let end = time(bounds.maxX)
         NSColor.white.withAlphaComponent(0.25).setFill()
+        // Stelle aus Zählwert × Schritt (kein Aufsummieren – sonst wandern die Striche bei kleinen Schritten)
+        var t = n * step
         while t <= end {
             let px = x(t)
             if px >= M.headerWidth {
                 NSRect(x: px, y: M.rulerHeight - 8, width: 1, height: 8).fill()
-                let label = step < 1 ? TimeText.format(t) : TimeText.format(t, tenths: false)
+                let label = step < 1 ? TimeText.fine(t, digits: digits) : TimeText.format(t, tenths: false)
                 text(label, at: NSPoint(x: px + 4, y: 5), size: 10, color: Theme.secondaryText)
                 // Zwischenstriche
                 for k in 1..<4 {
@@ -476,7 +669,8 @@ final class TimelineView: NSView {
                     if sx > M.headerWidth { NSRect(x: sx, y: M.rulerHeight - 4, width: 1, height: 4).fill() }
                 }
             }
-            t += step
+            n += 1
+            t = n * step
         }
         Theme.header.setFill()
         NSRect(x: 0, y: 0, width: M.headerWidth - 1, height: M.rulerHeight).fill()
@@ -566,12 +760,17 @@ final class TimelineView: NSView {
         if let r = emptyAddRect { addCursorRect(r, cursor: .pointingHand) }
         if let r = addRowRect { addCursorRect(r, cursor: .pointingHand) }
         let lanes = NSRect(x: M.headerWidth, y: M.rulerHeight, width: max(0, bounds.width - M.headerWidth), height: max(0, bounds.height - M.rulerHeight))
+        if !model.project.isEmpty {
+            addCursorRect(NSRect(x: M.headerWidth, y: 0, width: max(0, bounds.width - M.headerWidth), height: M.rulerHeight),
+                          cursor: .resizeLeftRight)
+        }
         for (i, track) in model.project.tracks.enumerated() {
             let top = trackTop(i)
             guard top < bounds.maxY, top + trackHeight > M.rulerHeight else { continue }
-            addCursorRect(menuButtonRect(track: i), cursor: .pointingHand)
+            for b in HeaderButton.allCases { addCursorRect(headerButtonRect(b, track: i), cursor: .pointingHand) }
             addCursorRect(NSRect(x: 0, y: top + trackHeight - M.resizeGrab, width: bounds.width, height: M.resizeGrab + M.trackGap + 2),
                           cursor: .resizeUpDown)
+            guard !track.locked else { continue }
             for c in track.clips {
                 let r = clipRect(c, track: i)
                 let gy = gainY(c.gain, in: r)
@@ -584,28 +783,50 @@ final class TimelineView: NSView {
     override func viewWillDraw() {
         super.viewWillDraw()
         window?.invalidateCursorRects(for: self)
+        layoutScrollBar()
+        // Hilfetexte: voller Spurname, Bedeutung der Knöpfe
+        removeAllToolTips()
+        for i in model.project.tracks.indices {
+            let top = trackTop(i)
+            guard top < bounds.maxY, top + trackHeight > M.rulerHeight else { continue }
+            addToolTip(NSRect(x: 0, y: top, width: M.headerWidth, height: trackHeight), owner: self, userData: nil)
+        }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        guard let i = trackIndex(at: point.y) else { return "" }
+        let track = model.project.tracks[i]
+        if let (_, b) = headerButton(at: point) {
+            switch b {
+            case .eye: return track.hidden ? "Spur wieder einblenden (wieder zu hören)" : "Spur ausblenden: nicht zu hören, auch nicht im Export"
+            case .lock: return track.locked ? "Spur entsperren" : "Spur sperren: lässt sich nicht mehr schneiden, verschieben oder löschen"
+            case .menu: return "Spur-Menü: umbenennen, Stimme/Musik, Lücken schließen, entfernen"
+            }
+        }
+        return track.name
     }
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let overAdd = emptyAddRect?.contains(p) ?? false
         let overRow = addRowRect?.contains(p) ?? false
-        let menuHit = p.x < M.headerWidth ? model.project.tracks.indices.first { menuButtonRect(track: $0).contains(p) } : nil
+        let button = headerButton(at: p)
         let resize = resizeTrack(at: p)
-        if overAdd != hoverAdd || overRow != hoverAddRow || menuHit != hoverMenu || resize != hoverResize {
+        let buttonChanged = button?.track != hoverButton?.track || button?.button != hoverButton?.button
+        if overAdd != hoverAdd || overRow != hoverAddRow || buttonChanged || resize != hoverResize {
             hoverAdd = overAdd
             hoverAddRow = overRow
-            hoverMenu = menuHit
+            hoverButton = button
             hoverResize = resize
             needsDisplay = true
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hoverAdd || hoverAddRow || hoverMenu != nil || hoverResize != nil {
+        if hoverAdd || hoverAddRow || hoverButton != nil || hoverResize != nil {
             hoverAdd = false
             hoverAddRow = false
-            hoverMenu = nil
+            hoverButton = nil
             hoverResize = nil
             needsDisplay = true
         }
@@ -626,9 +847,16 @@ final class TimelineView: NSView {
             needsDisplay = true
             return
         }
-        if p.x < M.headerWidth, let i = model.project.tracks.indices.first(where: { menuButtonRect(track: $0).contains(p) }) {
-            let r = menuButtonRect(track: i)
-            trackMenu(i).popUp(positioning: nil, at: NSPoint(x: r.minX, y: r.maxY + 4), in: self)
+        if let (i, b) = headerButton(at: p) {
+            let id = model.project.tracks[i].id
+            switch b {
+            case .eye: model.toggleHidden(track: id)
+            case .lock: model.toggleLock(track: id)
+            case .menu:
+                let r = headerButtonRect(.menu, track: i)
+                trackMenu(i).popUp(positioning: nil, at: NSPoint(x: r.minX, y: r.maxY + 4), in: self)
+            }
+            needsDisplay = true
             return
         }
         if let r = addRowRect, r.contains(p) {
@@ -640,10 +868,7 @@ final class TimelineView: NSView {
         let extend = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift)
         drag = .none
         if p.y < M.rulerHeight {
-            if p.x > M.headerWidth {
-                drag = .scrub
-                model.transport.seek(to: time(p.x))
-            }
+            if p.x > M.headerWidth { startScrub(at: p) }
             return
         }
         if p.x < M.headerWidth {
@@ -655,11 +880,20 @@ final class TimelineView: NSView {
         }
         if let (i, c) = hitClip(p) {
             let r = clipRect(c, track: i)
-            if abs(p.y - gainY(c.gain, in: r)) <= M.gainGrab {
+            let locked = model.project.tracks[i].locked
+            if !locked, abs(p.y - gainY(c.gain, in: r)) <= M.gainGrab {
                 model.beginLive()
                 drag = .gain(clip: c.id)
                 window?.invalidateCursorRects(for: self)
                 applyGain(c.id, y: p.y)
+                return
+            }
+            // Abspiellinie greifen geht auch über einem Clip
+            if !extend, nearPlayhead(p) { startScrub(at: p); return }
+            // Gesperrte Spur: Clip bleibt, wo er ist – Ziehen bewegt nur die Abspiellinie
+            if locked {
+                model.selectTrack(model.project.tracks[i].id, extend: extend)
+                if !extend { startScrub(at: p) }
                 return
             }
             if extend {
@@ -675,7 +909,14 @@ final class TimelineView: NSView {
         } else if !extend {
             model.clearSelection()
         }
-        if !extend { model.transport.seek(to: time(p.x)) }
+        if !extend { startScrub(at: p) }
+    }
+
+    /// Abspiellinie an die Maus und mitziehen; der Ton folgt langsam (Transport.beginScrub)
+    private func startScrub(at p: NSPoint) {
+        drag = .scrub
+        model.transport.beginScrub(at: max(0, time(max(p.x, M.headerWidth))))
+        updatePlayhead()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -684,7 +925,7 @@ final class TimelineView: NSView {
         case .none:
             break
         case .scrub:
-            model.transport.seek(to: time(max(p.x, M.headerWidth)))
+            model.transport.scrub(to: max(0, time(min(max(p.x, M.headerWidth), bounds.maxX))))
         case .gain(let id):
             applyGain(id, y: p.y)
         case .resize(let i, let startY, let startHeight):
@@ -716,6 +957,8 @@ final class TimelineView: NSView {
             model.endLive()
         case .gain:
             model.endLive()
+        case .scrub:
+            model.transport.endScrub()
         default:
             break
         }
@@ -776,7 +1019,7 @@ final class TimelineView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         let menu = NSMenu()
         if p.x < M.headerWidth, let i = trackIndex(at: p.y) { return trackMenu(i) }
-        if let (_, c) = hitClip(p) {
+        if let (ti, c) = hitClip(p), !model.project.tracks[ti].locked {
             if !model.selectedClips.contains(c.id) { model.selectClip(c.id, extend: false) }
             menu.addItem(item("Teilen an der Abspiellinie   S") { [weak self] in self?.model.splitAtPlayhead() })
             menu.addItem(item("Lautstärke auf 100 %") { [weak self] in
@@ -796,19 +1039,29 @@ final class TimelineView: NSView {
         menu.autoenablesItems = false
         let track = model.project.tracks[i]
         menu.addItem(item("Umbenennen …") { [weak self] in self?.rename(track: track.id) })
+        menu.addItem(item(track.hidden ? "Einblenden (wieder zu hören)" : "Ausblenden (nicht zu hören)") { [weak self] in
+            self?.model.toggleHidden(track: track.id)
+        })
+        menu.addItem(item(track.locked ? "Entsperren" : "Sperren (nichts mehr ändern)") { [weak self] in
+            self?.model.toggleLock(track: track.id)
+        })
         let voice = item("Stimme") { [weak self] in self?.model.setKind(.voice, track: track.id) }
         voice.state = track.kind == .voice ? .on : .off
+        voice.isEnabled = !track.locked
         let music = item("Musik (wird leiser, wenn jemand spricht)") { [weak self] in self?.model.setKind(.music, track: track.id) }
         music.state = track.kind == .music ? .on : .off
+        music.isEnabled = !track.locked
         menu.addItem(.separator())
         menu.addItem(voice)
         menu.addItem(music)
         menu.addItem(.separator())
         let gaps = item("Lücken dieser Spur schließen") { [weak self] in self?.model.closeGaps(track: track.id) }
-        gaps.isEnabled = !Edit.gaps(in: track).isEmpty
+        gaps.isEnabled = !track.locked && !Edit.gaps(in: track).isEmpty
         menu.addItem(gaps)
         menu.addItem(.separator())
-        menu.addItem(item("Spur entfernen") { [weak self] in self?.model.removeTrack(track.id) })
+        let remove = item("Spur entfernen") { [weak self] in self?.model.removeTrack(track.id) }
+        remove.isEnabled = !track.locked
+        menu.addItem(remove)
         return menu
     }
 
@@ -880,7 +1133,8 @@ final class TimelineView: NSView {
             return []
         }
         let p = convert(sender.draggingLocation, from: nil)
-        dropHighlight = (trackIndex(at: p.y), max(0, time(p.x)))
+        let over = trackIndex(at: p.y).flatMap { model.project.tracks[$0].locked ? nil : $0 }
+        dropHighlight = (over, max(0, time(p.x)))
         needsDisplay = true
         return .copy
     }
@@ -936,5 +1190,71 @@ final class PlayheadView: NSView {
         tri.line(to: NSPoint(x: bounds.midX, y: 9))
         tri.close()
         tri.fill()
+    }
+}
+
+/// Schiebebalken unten in der Zeitleiste – erscheint, sobald das Projekt länger ist als das Fenster.
+/// Griff ziehen blättert, Klick daneben springt dorthin.
+@MainActor
+final class TimelineScrollBar: NSView {
+    weak var timeline: TimelineView?
+    private var grabOffset: CGFloat?
+    private var hover = false
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var thumbRect: NSRect {
+        guard let f = timeline?.scrollFractions else { return .zero }
+        let track = bounds.insetBy(dx: 4, dy: 3)
+        let w = max(40, track.width * CGFloat(f.visible))
+        return NSRect(x: track.minX + (track.width - w) * CGFloat(f.position), y: track.minY, width: w, height: track.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.header.setFill()
+        bounds.fill()
+        NSColor.white.withAlphaComponent(0.06).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+        let t = thumbRect
+        guard !t.isEmpty else { return }
+        (grabOffset != nil ? Theme.accent.withAlphaComponent(0.85) : NSColor.white.withAlphaComponent(hover ? 0.45 : 0.3)).setFill()
+        NSBezierPath(roundedRect: t, xRadius: t.height / 2, yRadius: t.height / 2).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let t = thumbRect
+        guard !t.isEmpty else { return }
+        // Daneben geklickt: Griff mittig dorthin, dann weiterziehen wie am Griff
+        grabOffset = t.contains(p) ? p.x - t.minX : t.width / 2
+        move(to: p.x)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        move(to: convert(event.locationInWindow, from: nil).x)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        grabOffset = nil
+        needsDisplay = true
+    }
+
+    private func move(to x: CGFloat) {
+        guard let grabOffset, let timeline else { return }
+        let track = bounds.insetBy(dx: 4, dy: 3)
+        let w = thumbRect.width
+        guard track.width - w > 0 else { return }
+        timeline.scroll(toFraction: Double((x - grabOffset - track.minX) / (track.width - w)))
+        needsDisplay = true
     }
 }

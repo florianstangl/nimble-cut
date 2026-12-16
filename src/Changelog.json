@@ -1,15 +1,72 @@
 [
   {
+    "version": "0.4",
+    "date": "2026-12",
+    "summary": "Abspiellinie ziehen und langsam anhören, feinere Wellenform, Schloss und Auge an jeder Spur, Schiebebalken.",
+    "items": [
+      {
+        "type": "neu",
+        "text": "Abspiellinie ziehen (im Lineal, an der Linie selbst oder in einer freien Stelle): Der Ton läuft mit – je langsamer du ziehst, desto langsamer. So findest du die Lücke zwischen zwei Wörtern."
+      },
+      {
+        "type": "neu",
+        "text": "Ganz nah heranzoomen bis zu den einzelnen Schwingungen; das Lineal zeigt dann Millisekunden."
+      },
+      {
+        "type": "neu",
+        "text": "Einstellungen → Wellenform: „Leise Stellen betonen (dB)“ oder „Lautstärke-Verlauf (linear)“ – laute Musik und fertig gemischte MP3s zeigen damit ihren Verlauf statt eines Blocks."
+      },
+      {
+        "type": "neu",
+        "text": "Schloss am Spurkopf: Die Spur lässt sich nicht mehr schneiden, verschieben, löschen oder in der Lautstärke ändern."
+      },
+      {
+        "type": "neu",
+        "text": "Auge am Spurkopf: Die Spur ist nicht mehr zu hören, weder beim Abspielen noch im Export."
+      },
+      {
+        "type": "neu",
+        "text": "Schiebebalken unten, sobald das Projekt länger ist als das Fenster."
+      },
+      {
+        "type": "besser",
+        "text": "Stille kürzen schneidet nur noch die Stimmen-Spuren – die Musik läuft ungeschnitten weiter."
+      },
+      {
+        "type": "besser",
+        "text": "Spurname in normaler Schrift und über mehrere Zeilen statt abgeschnitten; der volle Name steht auch im Hinweis beim Darüberfahren."
+      }
+    ]
+  },
+  {
     "version": "0.3",
     "date": "2026-12",
     "summary": "Musik wird automatisch leiser, wenn jemand spricht. Neu: Stille kürzen, Knöpfe für alles, größere Spuren.",
     "items": [
-      { "type": "neu", "text": "Musik leiser: Die Musikspur wird von selbst leiser, solange jemand spricht (Stärke einstellbar). Die Kurve ist in der Musikspur zu sehen." },
-      { "type": "neu", "text": "Stille kürzen: lange Pausen zwischen den Sätzen auf eine wählbare Länge kürzen, mit roter Vorschau vorher." },
-      { "type": "neu", "text": "Alle Funktionen als beschriftete Knöpfe in der oberen Leiste, Spur-Befehle über „⋯“ am Spurkopf." },
-      { "type": "neu", "text": "Spuren unten am Spurkopf aufziehen – größer und besser lesbar. Unter der letzten Spur: „Spur hinzufügen“." },
-      { "type": "besser", "text": "Magnet einschalten schließt vorhandene Lücken. Einzelne Spur zusammenschieben: „Lücken dieser Spur schließen“." },
-      { "type": "behoben", "text": "Die Hand über der Lautstärke-Linie flackert beim Abspielen nicht mehr." }
+      {
+        "type": "neu",
+        "text": "Musik leiser: Die Musikspur wird von selbst leiser, solange jemand spricht (Stärke einstellbar). Die Kurve ist in der Musikspur zu sehen."
+      },
+      {
+        "type": "neu",
+        "text": "Stille kürzen: lange Pausen zwischen den Sätzen auf eine wählbare Länge kürzen, mit roter Vorschau vorher."
+      },
+      {
+        "type": "neu",
+        "text": "Alle Funktionen als beschriftete Knöpfe in der oberen Leiste, Spur-Befehle über „⋯“ am Spurkopf."
+      },
+      {
+        "type": "neu",
+        "text": "Spuren unten am Spurkopf aufziehen – größer und besser lesbar. Unter der letzten Spur: „Spur hinzufügen“."
+      },
+      {
+        "type": "besser",
+        "text": "Magnet einschalten schließt vorhandene Lücken. Einzelne Spur zusammenschieben: „Lücken dieser Spur schließen“."
+      },
+      {
+        "type": "behoben",
+        "text": "Die Hand über der Lautstärke-Linie flackert beim Abspielen nicht mehr."
+      }
     ]
   },
   {
@@ -17,9 +74,18 @@
     "date": "2026-12",
     "summary": "Großes Plus zum Anfangen, Einstellungen mit Speicherordner, neues Symbol.",
     "items": [
-      { "type": "neu", "text": "Leere Zeitleiste zeigt ein großes Plus – ein Klick öffnet die Dateiauswahl." },
-      { "type": "neu", "text": "Einstellungen (Zahnrad oder ⌘,): Speicherordner für Projekte und Exporte, Versionszeile unten." },
-      { "type": "neu", "text": "Neues App-Symbol: Nimbles drei Punkte in Bernstein." }
+      {
+        "type": "neu",
+        "text": "Leere Zeitleiste zeigt ein großes Plus – ein Klick öffnet die Dateiauswahl."
+      },
+      {
+        "type": "neu",
+        "text": "Einstellungen (Zahnrad oder ⌘,): Speicherordner für Projekte und Exporte, Versionszeile unten."
+      },
+      {
+        "type": "neu",
+        "text": "Neues App-Symbol: Nimbles drei Punkte in Bernstein."
+      }
     ]
   },
   {
@@ -27,9 +93,18 @@
     "date": "2026-12",
     "summary": "Erste Fassung: Podcast-Schnitt mit Magnet, Lautstärke-Linie und Export auf −16 LUFS.",
     "items": [
-      { "type": "neu", "text": "Aufnahmen hineinziehen (WAV, M4A, MP3, AIFF, Videos nur mit Ton), schneiden, löschen, verschieben, Lautstärke im Clip ziehen." },
-      { "type": "neu", "text": "Magnet hält alle Spuren synchron; ⌘Z für alles; Projekte mit Autosave." },
-      { "type": "neu", "text": "Export als M4A oder WAV, Lautheit auf −16 LUFS angeglichen." }
+      {
+        "type": "neu",
+        "text": "Aufnahmen hineinziehen (WAV, M4A, MP3, AIFF, Videos nur mit Ton), schneiden, löschen, verschieben, Lautstärke im Clip ziehen."
+      },
+      {
+        "type": "neu",
+        "text": "Magnet hält alle Spuren synchron; ⌘Z für alles; Projekte mit Autosave."
+      },
+      {
+        "type": "neu",
+        "text": "Export als M4A oder WAV, Lautheit auf −16 LUFS angeglichen."
+      }
     ]
   }
 ]
