@@ -15,7 +15,7 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   `~/Library/Caches/de.florian.nimblecut`. Offline, ohne Account, ohne Tracking, ohne Netzzugriff.
 - Schrift: macOS-Systemschrift (SF) statt Barlow Condensed.
 - Footer-Pflicht: Versionszeile unten im Einstellungsfenster (Zahnrad oben rechts bzw. ⌘,) und im Fenster
-  „Über Nimble Cut“: „leben-offroad.de · v0.2 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
+  „Über Nimble Cut“: „leben-offroad.de · v0.3 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
   Arbeitsfenster.
 - Originaldateien werden **nie** verändert: Schnitte, Lautstärke, Verschiebungen sind nur Angaben im Projekt.
 - Kein Apple-Entwicklerkonto; lokale Signatur (ad hoc oder „Nimble Lokal“, falls vorhanden).
@@ -29,6 +29,11 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   (`#F5A524`→`#FFC85C`, Deckkraft wachsend), verbunden durch eine feine geschwungene Linie entlang Nimbles Bogen
   (`Icon/make_icon.swift` erzeugt Iconset und PNG).
 - Leere Zeitleiste: großes Plus in Bernstein (Kreis + Plus) mit „Aufnahmen hinzufügen“ – Klick öffnet die Dateiauswahl.
+  Unter der letzten Spur immer eine Zeile „Spur hinzufügen“ (kleines Plus). Ducking-Kurve als Bernstein-Linie in Musikspuren,
+  Vorschau „Stille kürzen“ rot (`Theme.missing`).
+- Alle Funktionen haben einen beschrifteten Knopf in der oberen Leiste (`BarButton`: Symbol + Wort, eingeschaltet in
+  Bernstein) – das Menü oben ist nur zusätzlich da. Spur-Befehle über „⋯“ am Spurkopf (gleiches Menü wie Rechtsklick).
+  Der Besitzer sieht nicht mehr so gut: lieber größer und beschriftet als knapp.
 
 ## Bauen
 - `bash build.sh` → baut mit SwiftPM (nur Command Line Tools, `DEVELOPER_DIR=/Library/Developer/CommandLineTools`),
@@ -59,7 +64,9 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   `Edit` (Teilen, Löschen mit Magnet, Verschieben, Lautstärke, Hinzufügen); `History` = ganze Projektstände für ⌘Z.
   Clips liegen in Zeitleisten-Zeit (`start`) mit Stelle in der Datei (`sourceIn`) und Länge; je Clip eine Lautstärke.
   **Magnet** (`Edit.closeGaps`): eine gelöschte Stelle schließt sich nur dort, wo danach *keine* Spur mehr einen Clip
-  hat – so laufen Spuren nie auseinander (auf einer Spur allein löschen lässt eine Lücke, mit Hinweis).
+  hat – so laufen Spuren nie auseinander (auf einer Spur allein löschen lässt eine Lücke, mit Hinweis). Magnet
+  einschalten und Verschieben mit Magnet schließen genauso alle solchen Lücken (`closeAllGaps`); nur eine Spur
+  zusammenschieben geht ausdrücklich über „Lücken dieser Spur schließen“.
 - `Media.swift` – Dateien öffnen (`MediaProbe`, von Video nur der Ton), Wellenform (`Peaks`: je 1/200 s Spitze, gröbere
   Stufen × 8; Cache nach Pfad+Größe+Datum in `~/Library/Caches/de.florian.nimblecut/Wellen`), `MediaLibrary` je Projekt.
 - `Playback.swift` – `Mixer.build`: eine AVMutableComposition je Projekt (Spur = Tonspur), Lautstärke über
@@ -73,10 +80,16 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   ihre Datei, unbenannte nach `~/Library/Application Support/Nimble Cut/Wiederherstellen` (öffnen sich beim Start wieder).
 - `TimelineView.swift` – Zeitleiste als NSView (Lineal, Spurköpfe, Clips, dB-Wellenform, Lautstärke-Linie, Einrasten
   mit Magnet, Ziehen und Ablegen); Abspiellinie als eigene Unteransicht (`PlayheadView`), damit Abspielen nicht die
-  Wellen neu zeichnet. Tasten ohne ⌘ in `handleKey` (Leertaste, S, ⌫, M, ←/→, esc).
+  Wellen neu zeichnet. Tasten ohne ⌘ in `handleKey` (Leertaste, S, ⌫, M, ←/→, esc). Mauszeiger nur über
+  Zeiger-Bereiche (`resetCursorRects`, neu in `viewWillDraw`) – `NSCursor.set` im Mausweg flackerte beim Abspielen.
+  Spurhöhe: Unterkante greifen (alle Spuren gleich hoch, `AppSettings.trackHeight`), Schrift im Spurkopf wächst mit.
 - `EditorWindow.swift` – Fenster (`EditorWindow` leitet Tasten ohne ⌘ an die Zeitleiste, außer in Textfeldern),
   obere Leiste/Statuszeile (SwiftUI), Export-Dialog, Menübefehle über die Responder-Kette (`cut…:`).
-- `Settings.swift` – `AppSettings` (UserDefaults; bisher Speicherordner, Standard Dokumente/Nimble Cut, den „Sichern unter“
+- `Automation.swift` – `Speech.ranges` (Sprache aus den Wellenform-Spitzen der Stimmen-Spuren, kurze Lücken überbrückt),
+  `Ducking.curve` → `DuckCurve` (Musik −15 dB unter Sprache, Vorlauf 0,35 s, Rückkehr 0,9 s; je Projekt `ducking`/
+  `duckingDB`), `Pauses.find` (Pausen zwischen dem ersten und letzten Wort, auf allen Stimmen still; Intro/Abspann bleiben).
+  Herausschneiden über `Edit.removeTime` auf allen Spuren. Die Mischung nimmt Lautstärke-Verläufe (`AudioGain.Segment`).
+- `Settings.swift` – `AppSettings` (UserDefaults; Spurhöhe für alle Spuren, Speicherordner, Standard Dokumente/Nimble Cut, den „Sichern unter“
   und „Exportieren“ vorschlagen, wird erst beim Sichern angelegt), Einstellungsfenster mit Footer-Zeile. Prüfprogramme
   setzen `AppSettings.shared` auf eine eigene UserDefaults-Domäne.
 - `App.swift` – Start, Wiederherstellung, Öffnen, Menüs, „Über Nimble Cut“ (Footer-Zeile). `main.swift` startet die App

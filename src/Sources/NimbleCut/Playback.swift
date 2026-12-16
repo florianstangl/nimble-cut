@@ -15,7 +15,7 @@ enum Mixer {
 
     /// Baut aus dem Projekt eine Zusammenstellung: je Projektspur eine Tonspur, jeder Clip an seiner Stelle.
     /// Clips, deren Datei fehlt, bleiben still.
-    static func build(_ p: Project, media: [UUID: LoadedMedia]) throws -> MixBuild? {
+    static func build(_ p: Project, media: [UUID: LoadedMedia], duck: DuckCurve? = nil) throws -> MixBuild? {
         guard !p.isEmpty else { return nil }
         let comp = AVMutableComposition()
         var map: [UUID: CMPersistentTrackID] = [:]
@@ -40,20 +40,27 @@ enum Mixer {
             }
         }
         guard !map.isEmpty else { return nil }
-        let mix = audioMix(p, composition: comp, trackMap: map)
+        let mix = audioMix(p, composition: comp, trackMap: map, duck: duck)
         return MixBuild(composition: comp, audioMix: mix, trackMap: map, duration: p.duration)
     }
 
-    /// Lautstärke je Clip als Mischung (über 100 % per eigenem Abgriff, siehe `AudioGain`)
-    static func audioMix(_ p: Project, composition: AVComposition, trackMap: [UUID: CMPersistentTrackID]) -> AVMutableAudioMix {
+    /// Lautstärke je Clip als Mischung (über 100 % per eigenem Abgriff, siehe `AudioGain`); Musik-Spuren folgen
+    /// zusätzlich der Ducking-Kurve.
+    static func audioMix(_ p: Project, composition: AVComposition, trackMap: [UUID: CMPersistentTrackID],
+                         duck: DuckCurve? = nil) -> AVMutableAudioMix {
         let mix = AVMutableAudioMix()
         var params: [AVAudioMixInputParameters] = []
         for track in p.tracks {
             guard let id = trackMap[track.id], let ct = composition.track(withTrackID: id) else { continue }
-            let spans = track.clips.map {
-                AudioGain.Span(start: $0.start, end: $0.end, gain: $0.gain, fadeIn: 0, fadeOut: 0)
+            var segments: [AudioGain.Segment] = []
+            for c in track.clips.sorted(by: { $0.start < $1.start }) {
+                if track.kind == .music, let duck {
+                    segments += duck.segments(gain: c.gain, start: c.start, end: c.end)
+                } else {
+                    segments.append(AudioGain.Segment(start: c.start, end: c.end, from: c.gain, to: c.gain))
+                }
             }
-            params.append(AudioGain.parameters(track: ct, volume: 1, spans: spans))
+            params.append(AudioGain.parameters(track: ct, segments: segments))
         }
         mix.inputParameters = params
         return mix

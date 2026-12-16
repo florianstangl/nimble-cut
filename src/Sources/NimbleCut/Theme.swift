@@ -37,6 +37,14 @@ enum TimeText {
         return tenths ? main + ",\(d)" : main
     }
 
+    /// Kurze Dauer: „0,8 s“, „12 s“, „1:05 min“
+    static func short(_ s: Double) -> String {
+        if s < 10 { return String(format: "%.1f s", s).replacingOccurrences(of: ".", with: ",") }
+        if s < 60 { return "\(Int(s.rounded())) s" }
+        let t = Int(s.rounded())
+        return String(format: "%d:%02d min", t / 60, t % 60)
+    }
+
     static func gain(_ g: Float) -> String {
         let pct = Int((g * 100).rounded())
         if g < 0.0005 { return "0 % (stumm)" }

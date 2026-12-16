@@ -106,6 +106,10 @@ struct Project: Codable, Equatable, Sendable {
     var tracks: [Track] = []
     /// Magnet: gelöschte Stellen schließen sich, sobald dort keine Spur mehr Ton hat
     var magnet: Bool = true
+    /// Musik automatisch leiser, solange gesprochen wird
+    var ducking: Bool = true
+    /// Um so viel dB wird die Musik unter Sprache abgesenkt (negativ)
+    var duckingDB: Double = Ducking.defaultDB
 
     init() {}
 
@@ -115,6 +119,8 @@ struct Project: Codable, Equatable, Sendable {
         media = try c.decodeIfPresent([MediaRef].self, forKey: .media) ?? []
         tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
         magnet = try c.decodeIfPresent(Bool.self, forKey: .magnet) ?? true
+        ducking = try c.decodeIfPresent(Bool.self, forKey: .ducking) ?? true
+        duckingDB = try c.decodeIfPresent(Double.self, forKey: .duckingDB) ?? Ducking.defaultDB
     }
 
     /// Ende des letzten Clips
@@ -224,6 +230,73 @@ enum Edit {
             }
         }
         return gaps
+    }
+
+    /// Alle Stellen ohne Ton auf irgendeiner Spur schließen (Magnet einschalten). Gibt die geschlossenen Bereiche zurück.
+    @discardableResult
+    static func closeAllGaps(_ p: inout Project) -> [ClosedRange<Double>] {
+        guard p.duration > epsilon else { return [] }
+        return closeGaps(&p, in: [0...p.duration])
+    }
+
+    /// Lücken zwischen den Clips einer Spur (und vor dem ersten), die andere Spuren noch füllen
+    static func gaps(in track: Track) -> [ClosedRange<Double>] {
+        var out: [ClosedRange<Double>] = []
+        var t = 0.0
+        for c in track.clips.sorted(by: { $0.start < $1.start }) {
+            if c.start - t > epsilon { out.append(t...c.start) }
+            t = max(t, c.end)
+        }
+        return out
+    }
+
+    /// Nur auf einer Spur zusammenschieben: jeder Clip rückt an den vorigen bzw. an 0 (andere Spuren bleiben).
+    static func closeGaps(_ p: inout Project, track id: UUID) {
+        guard let ti = p.tracks.firstIndex(where: { $0.id == id }) else { return }
+        var t = 0.0
+        let order = p.tracks[ti].clips.indices.sorted { p.tracks[ti].clips[$0].start < p.tracks[ti].clips[$1].start }
+        for ci in order {
+            p.tracks[ti].clips[ci].start = t
+            t += p.tracks[ti].clips[ci].length
+        }
+    }
+
+    // MARK: Zeit herausschneiden
+
+    /// Schneidet die Bereiche auf allen Spuren heraus: Clips werden gekürzt bzw. geteilt, alles dahinter rückt auf.
+    static func removeTime(_ p: inout Project, ranges: [ClosedRange<Double>]) {
+        for r in merge(ranges).sorted(by: { $0.lowerBound > $1.lowerBound }) {
+            let len = r.upperBound - r.lowerBound
+            guard len > epsilon else { continue }
+            for ti in p.tracks.indices {
+                var out: [Clip] = []
+                for c in p.tracks[ti].clips {
+                    if c.end <= r.lowerBound + epsilon {
+                        out.append(c)
+                    } else if c.start >= r.upperBound - epsilon {
+                        var moved = c
+                        moved.start -= len
+                        out.append(moved)
+                    } else {
+                        if r.lowerBound - c.start > epsilon {
+                            var left = c
+                            left.length = r.lowerBound - c.start
+                            out.append(left)
+                        }
+                        if c.end - r.upperBound > epsilon {
+                            var right = c
+                            if r.lowerBound - c.start > epsilon { right.id = UUID() }
+                            right.sourceIn = c.sourceIn + (r.upperBound - c.start)
+                            right.length = c.end - r.upperBound
+                            right.start = r.lowerBound
+                            out.append(right)
+                        }
+                    }
+                }
+                p.tracks[ti].clips = out.sorted { $0.start < $1.start }
+            }
+        }
+        dropUnusedMedia(&p)
     }
 
     /// Medien, die kein Clip mehr braucht, aus dem Projekt nehmen (die Datei bleibt natürlich, wo sie ist)

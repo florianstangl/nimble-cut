@@ -17,14 +17,28 @@ final class AppSettings: ObservableObject {
     }
 
     @Published private(set) var saveFolder: URL
+    /// Höhe jeder Spur in Punkten (unten am Spurkopf aufziehen)
+    @Published private(set) var trackHeight: Double
+    static let trackHeightRange = 60.0...320.0
+    static let defaultTrackHeight = 92.0
+    private static let trackHeightKey = "trackHeight"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let h = defaults.double(forKey: Self.trackHeightKey)
+        trackHeight = h > 0 ? min(max(h, Self.trackHeightRange.lowerBound), Self.trackHeightRange.upperBound) : Self.defaultTrackHeight
         if let path = defaults.string(forKey: Self.saveFolderKey), !path.isEmpty {
             saveFolder = URL(fileURLWithPath: path, isDirectory: true)
         } else {
             saveFolder = Self.defaultSaveFolder
         }
+    }
+
+    func setTrackHeight(_ h: Double) {
+        let v = min(max(h.rounded(), Self.trackHeightRange.lowerBound), Self.trackHeightRange.upperBound)
+        guard v != trackHeight else { return }
+        trackHeight = v
+        defaults.set(v, forKey: Self.trackHeightKey)
     }
 
     var isDefaultSaveFolder: Bool { saveFolder.standardizedFileURL == Self.defaultSaveFolder.standardizedFileURL }
@@ -73,7 +87,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Einstellungen"
         window.appearance = NSAppearance(named: .darkAqua)
@@ -153,11 +167,27 @@ struct SettingsView: View {
             }
             .padding(20)
 
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Spurhöhe").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 10) {
+                    Image(systemName: "rectangle.compress.vertical").foregroundStyle(.secondary)
+                    Slider(value: Binding(get: { settings.trackHeight }, set: { settings.setTrackHeight($0) }),
+                           in: AppSettings.trackHeightRange)
+                    Image(systemName: "rectangle.expand.vertical").foregroundStyle(.secondary)
+                    Text("\(Int(settings.trackHeight)) pt").font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
+                Text("Geht auch direkt in der Zeitleiste: unten am Spurkopf greifen und nach unten ziehen.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+
             Spacer(minLength: 0)
 
             SettingsFooter()
         }
-        .frame(width: 520, height: 300)
+        .frame(width: 520, height: 400)
         .background(Color(nsColor: Theme.background))
         .environment(\.colorScheme, .dark)
     }

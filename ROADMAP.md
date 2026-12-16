@@ -17,21 +17,27 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [x] Export: M4A (AAC) und WAV, Lautheit auf ~−16 LUFS angleichen (mit Spitzenbegrenzung) (0.1)
       (kein MP3 – macOS bringt keinen MP3-Encoder mit)
 - [x] Prüfprogramm mit erzeugten Testdateien (`say -v Anna`/`-v Markus`, Sinustöne, Videodatei mit Ton) (0.1)
-- Offen aus Phase 1: Import von MP3 ist eingebaut, aber nicht mit einer echten MP3-Datei geprüft (macOS kann keine MP3
-  erzeugen) – beim ersten echten Podcast-Import einmal gegenprüfen.
+- Import von MP3: vom Besitzer mit echten Dateien bestätigt (0.2).
 
 ## Zwischendurch (0.2)
 - [x] Leere Zeitleiste zeigt ein großes Plus – Klick öffnet die Dateiauswahl (0.2)
 - [x] Einstellungen (Zahnrad, ⌘,): Speicherordner für Projekte und Exporte, Versionszeile im Footer (0.2)
 - [x] Neues App-Symbol: Nimbles drei Punkte mit geschwungener Linie in Bernstein (0.2)
 
+## Rückmeldungen aus dem ersten Ausprobieren (0.3)
+- [x] Spuren unten am Spurkopf aufziehen (größer, besser lesbar; Einstellung „Spurhöhe“) (0.3)
+- [x] Plus-Zeile „Spur hinzufügen“ unter der letzten Spur (0.3)
+- [x] Hand über der Lautstärke-Linie flackert beim Abspielen nicht mehr (0.3)
+- [x] Magnet einschalten schließt vorhandene Lücken; „Lücken dieser Spur schließen“ am Spurkopf (0.3)
+- [x] Alle Funktionen als beschriftete Knöpfe in der oberen Leiste, Spur-Menü per „⋯“ (0.3)
+
 ## Phase 2 – Podcast komfortabel (erst wenn Phase 1 steht und der Besitzer will)
 - [ ] Videospur (einfach): Video anzeigen und mitschneiden, Export als MP4 (in Phase 1 bewusst weggelassen)
-- [ ] Pausen finden: leiser als Schwelle länger als X s; bei mehreren Spuren nur, wenn alle still sind.
-      Farbig markieren, einzeln abwählbar, ein Klick schneidet alle heraus
+- [x] Stille kürzen: Pausen länger als X s (auf allen Stimmen still) auf Y s kürzen, Vorschau rot markiert, ein Klick (0.3)
+- [ ] Stille kürzen: einzelne Pausen abwählbar
 - [ ] Spuren per Wellenform automatisch ausrichten (Kreuzkorrelation; getrennt aufnehmende DJI-Sender + Kamera)
 - [ ] Ein-/Ausblenden per Anfasser am Clip
-- [ ] Musik-Ducking (Musik leiser, solange gesprochen wird)
+- [x] Musik-Ducking: Musik automatisch leiser, solange gesprochen wird; Stärke einstellbar, Kurve sichtbar (0.3)
 - [ ] „Stimme verbessern“: Hochpass, Kompressor, Limiter – ein Schalter je Spur
 - [ ] Solo/Stumm je Spur
 - [ ] Kapitelmarken (im M4A-Export)

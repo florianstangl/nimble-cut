@@ -17,6 +17,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     let model: ProjectModel
     let timeline: TimelineView
     let exportState = ExportState()
+    let barState = TopBarState()
     private var observers: [Any] = []
     /// Wird beim Schließen gerufen (App-Delegate räumt auf)
     var onClose: ((EditorWindowController) -> Void)?
@@ -24,12 +25,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     init(model: ProjectModel) {
         self.model = model
         timeline = TimelineView(model: model)
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 640),
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 680),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 760, height: 420)
+        window.minSize = NSSize(width: 1180, height: 460)
         window.timeline = timeline
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -37,7 +38,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         window.delegate = self
         timeline.onAddFiles = { [weak self] in self?.cutAddFiles(nil) }
 
-        let top = NSHostingView(rootView: TopBar(model: model, transport: model.transport, actions: TopBarActions(
+        let top = NSHostingView(rootView: TopBar(model: model, transport: model.transport, state: barState, actions: TopBarActions(
+            addFiles: { [weak self] in self?.cutAddFiles(nil) },
             zoomIn: { [weak self] in self?.timeline.zoom(by: 1.5) },
             zoomOut: { [weak self] in self?.timeline.zoom(by: 1 / 1.5) },
             fit: { [weak self] in self?.timeline.zoomToFit() },
@@ -54,7 +56,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
             top.topAnchor.constraint(equalTo: content.topAnchor),
             top.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             top.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            top.heightAnchor.constraint(equalToConstant: 50),
+            top.heightAnchor.constraint(equalToConstant: 58),
             timeline.topAnchor.constraint(equalTo: top.bottomAnchor),
             timeline.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             timeline.trailingAnchor.constraint(equalTo: content.trailingAnchor),
@@ -226,7 +228,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         state.outputURL = url
         state.task = Task { [model] in
             do {
-                let report = try await Exporter.export(build: { try Mixer.build(model.project, media: model.library.loaded) },
+                let report = try await Exporter.export(build: { try model.makeBuild() },
                                                        to: url, options: options) { p in
                     Task { @MainActor in state.progress = p }
                 }
@@ -245,6 +247,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
 // MARK: - Obere Leiste
 
 struct TopBarActions {
+    var addFiles: () -> Void
     var zoomIn: () -> Void
     var zoomOut: () -> Void
     var fit: () -> Void
@@ -253,68 +256,240 @@ struct TopBarActions {
     var focus: () -> Void
 }
 
+/// Zustand der Leiste (offene Aufklapper) – eigenes Objekt, weil SwiftUI-Makros wie @State hier nicht gehen
+@MainActor
+final class TopBarState: ObservableObject {
+    @Published var showDucking = false
+    @Published var showPauses = false
+    @Published var duckDB = Ducking.defaultDB
+    @Published var pauseLonger = 1.0
+    @Published var pauseKeep = 0.4
+}
+
+/// Knopf der Leiste: Symbol mit kurzem Wort darunter (gut lesbar), Akzentfarbe wenn eingeschaltet
+struct BarButton: View {
+    let title: String
+    let symbol: String
+    var active = false
+    var help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(height: 18)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(active ? Theme.accentColor : Color.primary.opacity(0.85))
+            .padding(.horizontal, 7)
+            .frame(minWidth: 46, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(BarButtonStyle(active: active))
+        .help(help)
+    }
+}
+
+struct BarButtonStyle: ButtonStyle {
+    var active: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 8).fill(
+                Color.white.opacity(configuration.isPressed ? 0.16 : active ? 0.10 : 0.05)))
+            .opacity(isEnabled ? 1 : 0.35)
+    }
+}
+
 struct TopBar: View {
     @ObservedObject var model: ProjectModel
     @ObservedObject var transport: Transport
+    @ObservedObject var state: TopBarState
     let actions: TopBarActions
 
+    private var empty: Bool { model.project.isEmpty }
+
     var body: some View {
-        HStack(spacing: 16) {
-            Button {
+        HStack(spacing: 6) {
+            BarButton(title: "Hinzufügen", symbol: "plus", help: "Aufnahmen hinzufügen – jede Datei bekommt eine eigene Spur (⌘I)") {
+                actions.addFiles()
+            }
+            divider
+            BarButton(title: transport.isPlaying ? "Anhalten" : "Abspielen", symbol: transport.isPlaying ? "pause.fill" : "play.fill",
+                      help: "Abspielen / Anhalten (Leertaste)") {
                 transport.toggle()
                 actions.focus()
-            } label: {
-                Image(systemName: transport.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 34, height: 28)
             }
-            .buttonStyle(.bordered)
-            .help("Abspielen / Anhalten (Leertaste)")
-            .disabled(model.project.isEmpty)
-
-            Text("\(TimeText.format(transport.time))  /  \(TimeText.format(model.project.duration))")
-                .font(.system(size: 13, weight: .medium).monospacedDigit())
+            .disabled(empty)
+            Text("\(TimeText.format(transport.time))\n\(TimeText.format(model.project.duration))")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(width: 64, alignment: .leading)
+            divider
+            BarButton(title: "Zurück", symbol: "arrow.uturn.backward", help: "Widerrufen (⌘Z)") { model.undo(); actions.focus() }
+                .disabled(!model.canUndo)
+            BarButton(title: "Wieder", symbol: "arrow.uturn.forward", help: "Wiederholen (⌘⇧Z)") { model.redo(); actions.focus() }
+                .disabled(!model.canRedo)
+            divider
+            BarButton(title: "Teilen", symbol: "scissors", help: "Gewählte Spuren an der Abspiellinie teilen – ohne Auswahl alle (S)") {
+                model.splitAtPlayhead()
+                actions.focus()
+            }
+            .disabled(empty)
+            BarButton(title: "Löschen", symbol: "trash", help: "Gewählte Clips löschen (⌫)") {
+                model.deleteSelection()
+                actions.focus()
+            }
+            .disabled(model.selectedClips.isEmpty)
 
-            Spacer()
+            Spacer(minLength: 6)
 
-            Button {
+            BarButton(title: "Magnet", symbol: "arrow.right.and.line.vertical.and.arrow.left", active: model.project.magnet,
+                      help: "Magnet (M): Lücken schließen sich, Clips rasten beim Verschieben ein") {
                 model.toggleMagnet()
                 actions.focus()
-            } label: {
-                Label("Magnet", systemImage: "arrow.right.and.line.vertical.and.arrow.left")
-                    .foregroundStyle(model.project.magnet ? Theme.accentColor : Color.secondary)
             }
-            .buttonStyle(.bordered)
-            .help("Magnet (M): gelöschte Stellen schließen sich, Clips rasten beim Verschieben ein")
-
-            HStack(spacing: 2) {
-                Button { actions.zoomOut(); actions.focus() } label: { Image(systemName: "minus.magnifyingglass") }
-                    .help("Verkleinern (⌘−)")
-                Button { actions.fit(); actions.focus() } label: { Image(systemName: "arrow.left.and.right") }
-                    .help("Ganzes Projekt (⌘0)")
-                Button { actions.zoomIn(); actions.focus() } label: { Image(systemName: "plus.magnifyingglass") }
-                    .help("Vergrößern (⌘+)")
+            BarButton(title: "Musik leiser", symbol: "music.note", active: model.project.ducking,
+                      help: "Musik automatisch leiser, solange jemand spricht") {
+                state.duckDB = model.project.duckingDB
+                state.showDucking = true
             }
-            .buttonStyle(.bordered)
-
+            .popover(isPresented: $state.showDucking, arrowEdge: .bottom) {
+                DuckingPopover(model: model, state: state)
+            }
+            BarButton(title: "Stille kürzen", symbol: "waveform.badge.minus", help: "Lange Pausen zwischen dem Gesprochenen automatisch kürzen") {
+                state.showPauses = true
+            }
+            .disabled(empty)
+            .popover(isPresented: Binding(get: { state.showPauses }, set: { open in
+                state.showPauses = open
+                if !open { model.pausePreview = [] }
+            }), arrowEdge: .bottom) {
+                PausesPopover(model: model, state: state, close: {
+                    state.showPauses = false
+                    model.pausePreview = []
+                    actions.focus()
+                })
+            }
+            divider
+            BarButton(title: "Kleiner", symbol: "minus.magnifyingglass", help: "Verkleinern (⌘−)") { actions.zoomOut(); actions.focus() }
+            BarButton(title: "Ganz", symbol: "arrow.left.and.right", help: "Ganzes Projekt zeigen (⌘0)") { actions.fit(); actions.focus() }
+            BarButton(title: "Größer", symbol: "plus.magnifyingglass", help: "Vergrößern (⌘+)") { actions.zoomIn(); actions.focus() }
+            divider
             Button("Exportieren …") { actions.export() }
                 .buttonStyle(AccentButtonStyle())
-                .disabled(model.project.isEmpty)
+                .disabled(empty)
                 .help("Als M4A oder WAV sichern (⌘E)")
-
-            Button { actions.settings() } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 14))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .help("Einstellungen (⌘,)")
+            BarButton(title: "Einstellungen", symbol: "gearshape", help: "Einstellungen (⌘,)") { actions.settings() }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: Theme.header))
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 30).padding(.horizontal, 2)
+    }
+}
+
+struct DuckingPopover: View {
+    @ObservedObject var model: ProjectModel
+    @ObservedObject var state: TopBarState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Musik leiser, wenn jemand spricht", isOn: Binding(get: { model.project.ducking }, set: { on in
+                if on != model.project.ducking { model.toggleDucking() }
+            }))
+            .font(.system(size: 13, weight: .semibold))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Wie viel leiser")
+                    Spacer()
+                    Text("\(Int(state.duckDB.rounded())) dB").monospacedDigit().foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12))
+                Slider(value: $state.duckDB, in: -30 ... -3, step: 1) { editing in
+                    if !editing { model.setDuckingDB(state.duckDB) }
+                }
+                HStack {
+                    Text("kräftig").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("sanft").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!model.project.ducking)
+            Text(hint)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    private var hint: String {
+        if !model.project.tracks.contains(where: { $0.kind == .music }) {
+            return "Noch keine Musikspur: Über „⋯“ am Spurkopf eine Spur auf „Musik“ stellen. Dateien mit „Musik“, „Intro“ oder „Jingle“ im Namen erkennt Nimble Cut selbst."
+        }
+        return "Die Musik geht kurz vor dem ersten Wort herunter und danach langsam wieder hoch. Die Kurve siehst du als Bernstein-Linie in der Musikspur."
+    }
+}
+
+struct PausesPopover: View {
+    @ObservedObject var model: ProjectModel
+    @ObservedObject var state: TopBarState
+    let close: () -> Void
+
+    var body: some View {
+        let found = model.findPauses(longerThan: state.pauseLonger, keep: state.pauseKeep)
+        let saved = found.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Stille kürzen").font(.system(size: 13, weight: .semibold))
+            row("Pausen länger als", value: TimeText.short(state.pauseLonger))
+            Slider(value: $state.pauseLonger, in: 0.5...4, step: 0.1)
+            row("kürzen auf", value: TimeText.short(state.pauseKeep))
+            Slider(value: $state.pauseKeep, in: 0.1...1.5, step: 0.05)
+            Text(found.isEmpty ? "Keine solchen Pausen zwischen dem Gesprochenen gefunden."
+                               : "\(found.count == 1 ? "1 Pause" : "\(found.count) Pausen") – \(TimeText.short(saved)) kürzer. Rot markiert in der Zeitleiste.")
+                .font(.system(size: 12))
+                .foregroundStyle(found.isEmpty ? Color.secondary : Theme.accentColor)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Geschnitten wird auf allen Spuren gleichzeitig. Vor dem ersten und nach dem letzten Wort bleibt alles (Intro, Abspann).")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Abbrechen") { close() }
+                Button("Kürzen") {
+                    model.removePauses(longerThan: state.pauseLonger, keep: state.pauseKeep)
+                    close()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(found.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+        .onAppear { model.pausePreview = found }
+        .onChange(of: state.pauseLonger) { _ in model.pausePreview = model.findPauses(longerThan: state.pauseLonger, keep: state.pauseKeep) }
+        .onChange(of: state.pauseKeep) { _ in model.pausePreview = model.findPauses(longerThan: state.pauseLonger, keep: state.pauseKeep) }
+    }
+
+    private func row(_ label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .font(.system(size: 12))
     }
 }
 
@@ -342,7 +517,7 @@ struct StatusBar: View {
             } else if model.isImporting {
                 Text("Dateien werden geöffnet …").foregroundStyle(.secondary)
             } else {
-                Text("Leertaste Abspielen · S Teilen · ⌫ Löschen · ⌘-Klick mehrere Spuren · Linie im Clip ziehen = Lautstärke")
+                Text("Leertaste Abspielen · S Teilen · ⌫ Löschen · ⌘-Klick mehrere Spuren · Linie im Clip ziehen = Lautstärke · Spur unten aufziehen = größer")
                     .foregroundStyle(.tertiary)
             }
             Spacer()
@@ -351,7 +526,7 @@ struct StatusBar: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: 12))
         .lineLimit(1)
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

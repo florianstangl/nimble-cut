@@ -22,6 +22,10 @@ final class ProjectModel: ObservableObject {
     /// Kurzer Hinweis unten im Fenster (verschwindet von selbst)
     @Published var message: String?
     @Published private(set) var isImporting = false
+    /// Musik-Absenkung unter Sprache (nil = keine); wird mit dem Projekt und neuen Wellenformen neu berechnet
+    @Published private(set) var duckCurve: DuckCurve?
+    /// Pausen, die „Stille kürzen“ gerade herausnehmen würde (Vorschau in der Zeitleiste)
+    @Published var pausePreview: [ClosedRange<Double>] = []
 
     let library = MediaLibrary()
     let transport = Transport()
@@ -37,7 +41,10 @@ final class ProjectModel: ObservableObject {
 
     init(recoveryID: UUID = UUID()) {
         self.recoveryID = recoveryID
-        library.onChange = { [weak self] in self?.objectWillChange.send() }
+        library.onChange = { [weak self] in
+            self?.objectWillChange.send()
+            self?.refreshMix()
+        }
     }
 
     var displayName: String { fileURL?.deletingPathExtension().lastPathComponent ?? "Unbenannt" }
@@ -73,9 +80,7 @@ final class ProjectModel: ObservableObject {
         body(&p)
         guard p != project else { return }
         project = p
-        if mixOnly, let build {
-            transport.setMix(Mixer.audioMix(project, composition: build.composition, trackMap: build.trackMap))
-        }
+        if mixOnly { refreshMix() }
     }
 
     func endLive() {
@@ -120,10 +125,25 @@ final class ProjectModel: ObservableObject {
         if !selectedTracks.isSubset(of: tracks) { selectedTracks.formIntersection(tracks) }
     }
 
+    /// Ducking-Kurve neu berechnen und nur die Mischung tauschen (ohne Neuaufbau)
+    func refreshMix() {
+        let curve = Ducking.curve(project, peaks: library.peaks)
+        if curve != duckCurve { duckCurve = curve }
+        guard let build else { return }
+        transport.setMix(Mixer.audioMix(project, composition: build.composition, trackMap: build.trackMap, duck: duckCurve))
+    }
+
+    /// Zusammenstellung für Export und Prüfprogramm (wie die Vorschau, mit Ducking)
+    func makeBuild() throws -> MixBuild? {
+        try Mixer.build(project, media: library.loaded, duck: Ducking.curve(project, peaks: library.peaks))
+    }
+
     func rebuildPlayback() {
         rebuildCount += 1
+        let curve = Ducking.curve(project, peaks: library.peaks)
+        if curve != duckCurve { duckCurve = curve }
         do {
-            build = try Mixer.build(project, media: library.loaded)
+            build = try Mixer.build(project, media: library.loaded, duck: duckCurve)
         } catch {
             build = nil
             show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -200,21 +220,94 @@ final class ProjectModel: ObservableObject {
         change { closed = Edit.delete(&$0, clips: ids) }
         selectedClips = []
         // Abspiellinie wandert mit, wenn Stellen vor ihr herausfallen
-        var t = transport.time
-        for gap in closed.sorted(by: { $0.lowerBound > $1.lowerBound }) where t > gap.lowerBound {
-            t -= min(t, gap.upperBound) - gap.lowerBound
-        }
-        if t != transport.time { transport.seek(to: t) }
+        movePlayhead(for: closed)
         if project.magnet, closed.isEmpty, !removed.isEmpty, removed.contains(where: { $0.lowerBound < project.duration }) {
             show("Lücke bleibt: Eine andere Spur hat dort noch Ton. Zum Schließen die Stelle auf allen Spuren schneiden.")
         }
     }
 
-    /// Magnet ist eine Einstellung, kein Bearbeitungsschritt
+    /// Magnet aus: nur eine Einstellung. Magnet an: vorhandene Lücken schließen sich (ein ⌘Z-Schritt), aber nur dort,
+    /// wo keine Spur mehr Ton hat – sonst liefen die Spuren auseinander.
     func toggleMagnet() {
-        project.magnet.toggle()
-        projectChanged()
-        show(project.magnet ? "Magnet an: Gelöschte Stellen schließen sich." : "Magnet aus: Gelöschte Stellen bleiben als Lücke.")
+        guard !project.magnet else {
+            project.magnet = false
+            projectChanged()
+            show("Magnet aus: Gelöschte Stellen bleiben als Lücke, Clips lassen sich frei verschieben.")
+            return
+        }
+        var closed: [ClosedRange<Double>] = []
+        let changed = change {
+            $0.magnet = true
+            closed = Edit.closeAllGaps(&$0)
+        }
+        if !changed {
+            project.magnet = true
+            projectChanged()
+        }
+        movePlayhead(for: closed)
+        let saved = closed.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        let blocked = project.tracks.contains { !Edit.gaps(in: $0).isEmpty }
+        var text = closed.isEmpty ? "Magnet an." : "Magnet an: \(closed.count == 1 ? "1 Lücke" : "\(closed.count) Lücken") geschlossen (\(TimeText.short(saved)))."
+        if blocked {
+            text += " Wo eine andere Spur weiterläuft, bleibt die Lücke – Rechtsklick auf den Spurkopf → „Lücken dieser Spur schließen“."
+        }
+        show(text)
+    }
+
+    /// Abspiellinie rückt mit, wenn vor ihr Zeit herausfällt
+    private func movePlayhead(for removed: [ClosedRange<Double>]) {
+        var t = transport.time
+        for gap in removed.sorted(by: { $0.lowerBound > $1.lowerBound }) where t > gap.lowerBound {
+            t -= min(t, gap.upperBound) - gap.lowerBound
+        }
+        if t != transport.time { transport.seek(to: t) }
+    }
+
+    /// Nur diese Spur zusammenschieben (andere bleiben stehen)
+    func closeGaps(track id: UUID) {
+        if !change({ Edit.closeGaps(&$0, track: id) }) { show("Diese Spur hat keine Lücken.") }
+    }
+
+    // MARK: Musik leiser bei Sprache
+
+    func toggleDucking() {
+        change { $0.ducking.toggle() }
+        if project.ducking {
+            let hasMusic = project.tracks.contains { $0.kind == .music }
+            show(hasMusic ? "Musik wird leiser, sobald jemand spricht (\(Int(project.duckingDB)) dB)."
+                          : "Musik leiser bei Sprache ist an – es gibt aber noch keine Musikspur (Rechtsklick auf den Spurkopf → Musik).")
+        } else {
+            show("Musik bleibt immer gleich laut.")
+        }
+    }
+
+    func setDuckingDB(_ db: Double) {
+        change {
+            $0.duckingDB = min(max(db, -30), -3)
+            $0.ducking = true
+        }
+    }
+
+    // MARK: Stille kürzen
+
+    func findPauses(longerThan: Double, keep: Double) -> [ClosedRange<Double>] {
+        Pauses.find(project, peaks: library.peaks, longerThan: longerThan, keep: keep)
+    }
+
+    /// Schneidet die Pausen auf allen Spuren heraus (ein ⌘Z-Schritt)
+    @discardableResult
+    func removePauses(longerThan: Double, keep: Double) -> Int {
+        let ranges = findPauses(longerThan: longerThan, keep: keep)
+        pausePreview = []
+        guard !ranges.isEmpty else {
+            show("Keine Pausen über \(TimeText.short(longerThan)) gefunden.")
+            return 0
+        }
+        change { Edit.removeTime(&$0, ranges: ranges) }
+        movePlayhead(for: ranges)
+        let saved = ranges.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        show("\(ranges.count == 1 ? "1 Pause" : "\(ranges.count) Pausen") gekürzt – \(TimeText.short(saved)) kürzer. ⌘Z nimmt es zurück.")
+        return ranges.count
     }
 
     func setGain(_ gain: Float, clips: Set<UUID>) {

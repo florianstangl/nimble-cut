@@ -266,6 +266,28 @@ enum SelfTest {
         model.undo()
         check(model.project.tracks[3].clips.contains { $0.id == cam.id }, "⌘Z holt ihn zurück")
 
+        // MARK: Spuren aufziehen, Plus-Zeile, Spur-Knopf
+        print("— Spuren aufziehen und hinzufügen")
+        let h0 = AppSettings.shared.trackHeight
+        let edge = tl.trackTop(0) + tl.trackHeight + 1
+        check(tl.resizeTrack(at: NSPoint(x: 80, y: edge)) == 0, "Unterkante der ersten Spur greifbar")
+        drag(tl, from: NSPoint(x: 80, y: edge), to: [NSPoint(x: 80, y: edge + 20), NSPoint(x: 80, y: edge + 40)])
+        check(abs(AppSettings.shared.trackHeight - (h0 + 40)) < 0.5, "nach unten ziehen macht die Spuren höher (\(h0) → \(AppSettings.shared.trackHeight))")
+        check(abs(tl.trackTop(1) - (edge + 40 - 1 + TimelineMetrics.trackGap)) < 1.5, "zweite Spur rückt nach unten")
+        check(AppSettings(defaults: UserDefaults(suiteName: suiteName)!).trackHeight == AppSettings.shared.trackHeight, "Spurhöhe bleibt gespeichert")
+        tl.resetCursorRects()
+        var addAsked = 0
+        tl.onAddFiles = { addAsked += 1 }
+        if let row = tl.addRowRect {
+            click(tl, NSPoint(x: row.minX + 60, y: row.midY))
+            check(addAsked == 1, "Plus „Spur hinzufügen“ unter den Spuren öffnet die Dateiauswahl")
+        } else {
+            tl.setFrameSize(NSSize(width: tl.bounds.width, height: tl.contentHeight + 20))
+            check(tl.addRowRect != nil, "Plus-Zeile unter den Spuren")
+        }
+        let menuTitles = tl.trackMenu(0).items.map(\.title)
+        check(menuTitles.contains("Lücken dieser Spur schließen") && menuTitles.contains("Umbenennen …"), "Knopf „⋯“ am Spurkopf: Spur-Menü")
+
         // Bild der Zeitleiste zum Ansehen
         tl.zoomToFit()
         model.selectedClips = [model.project.tracks[0].clips[0].id]
@@ -366,6 +388,91 @@ enum SelfTest {
         task.cancel()
         _ = try? await task.value
         check(!fm.fileExists(atPath: cancelled.path), "abgebrochener Export hinterlässt keine Datei")
+
+        // MARK: Musik leiser bei Sprache
+        print("— Musik leiser bei Sprache")
+        let dk = ProjectModel()
+        dk.transport.player.isMuted = true
+        await dk.importFiles([anna, musik])
+        await dk.library.waitForPeaks()
+        dk.refreshMix()
+        check(dk.project.tracks.map(\.kind) == [.voice, .music] && dk.project.ducking, "Stimme + Musik, Ducking an")
+        let speech = Speech.ranges(dk.project, peaks: dk.library.peaks, threshold: Ducking.threshold, bridge: Ducking.bridge)
+        check(speech.count == 3, "drei Sätze als Sprache erkannt (\(speech.count))")
+        let low = Float(pow(10, Ducking.defaultDB / 20))
+        if let curve = dk.duckCurve, speech.count >= 2 {
+            let longest = speech.max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }!
+            let mid = (longest.lowerBound + longest.upperBound) / 2
+            check(abs(curve.value(at: mid) - low) < 0.001, "unter Sprache −15 dB")
+            let pauseMid = (speech[0].upperBound + speech[1].lowerBound) / 2
+            check(curve.value(at: pauseMid) > 0.99, "in der Pause kommt die Musik wieder hoch")
+            check(curve.value(at: 38) == 1, "ohne Sprache volle Lautstärke")
+            check(curve.value(at: speech[0].lowerBound) < 0.2, "schon beim ersten Wort unten (Vorlauf)")
+            // Im Export nachmessen: Anteil 440 Hz (Musik) unter Sprache gegen ohne Sprache
+            let duckFile = folder.appendingPathComponent("ducking.wav")
+            _ = try await Exporter.export(build: { try dk.makeBuild() }, to: duckFile, options: plain, progress: { _ in })
+            let ds = try readFile(duckFile)
+            let under = toneAmp(ds, freq: 440, mid - 0.3, mid + 0.3), free = toneAmp(ds, freq: 440, 34, 36)
+            let diff = 20 * log10(under / free)
+            check(abs(diff - Ducking.defaultDB) < 2.5, String(format: "im Export: Musik unter Sprache %+.1f dB", diff))
+        } else {
+            check(false, "Ducking-Kurve berechnet")
+        }
+        dk.toggleDucking()
+        check(dk.duckCurve == nil, "ausgeschaltet: keine Absenkung")
+        dk.undo()
+        check(dk.duckCurve != nil, "⌘Z schaltet es wieder ein")
+        dk.setDuckingDB(-24)
+        check(abs(Double(dk.duckCurve?.points.map(\.g).min() ?? 1) - pow(10, -24.0 / 20)) < 0.001, "Stärke einstellbar (−24 dB)")
+
+        // MARK: Stille kürzen
+        print("— Stille kürzen")
+        let ps = ProjectModel()
+        ps.transport.player.isMuted = true
+        await ps.importFiles([anna, musik])
+        await ps.library.waitForPeaks()
+        let durA = ps.project.duration
+        let annaEnd = ps.project.tracks[0].clips[0].end
+        let found = ps.findPauses(longerThan: 1.0, keep: 0.4)
+        check(found.count == 2, "zwei lange Pausen gefunden (\(found.count))")
+        check(found.allSatisfy { $0.upperBound - $0.lowerBound > 1.8 && $0.upperBound <= annaEnd }, "Pausen liegen zwischen den Sätzen")
+        let saved = found.reduce(0) { $0 + $1.upperBound - $1.lowerBound }
+        ps.removePauses(longerThan: 1.0, keep: 0.4)
+        check(abs(ps.project.duration - (durA - saved)) < 0.01, String(format: "Projekt um %.1f s kürzer", saved))
+        let annaParts = ps.project.tracks[0].clips
+        check(annaParts.count == 3 && zip(annaParts, annaParts.dropFirst()).allSatisfy { abs($0.end - $1.start) < 1e-6 },
+              "Stimme in drei Teilen, nahtlos")
+        check(ps.project.tracks[1].clips.count == 3, "Musik an denselben Stellen geschnitten (Spuren synchron)")
+        check(ps.findPauses(longerThan: 1.0, keep: 0.4).isEmpty, "danach keine langen Pausen mehr")
+        ps.undo()
+        check(abs(ps.project.duration - durA) < 1e-9 && ps.project.tracks[0].clips.count == 1, "⌘Z holt die Pausen zurück")
+
+        // MARK: Magnet einschalten schließt Lücken
+        print("— Magnet beim Einschalten")
+        let mg = ProjectModel()
+        mg.transport.player.isMuted = true
+        await mg.importFiles([markus])
+        mg.toggleMagnet()
+        check(!mg.project.magnet, "Magnet aus")
+        mg.selectAll()
+        mg.transport.seek(to: 1)
+        mg.splitAtPlayhead()
+        let second = mg.project.tracks[0].clips[1]
+        mg.change { _ = Edit.move(&$0, clips: [second.id], by: 2) }
+        let gapDur = mg.project.duration
+        check(Edit.gaps(in: mg.project.tracks[0]).count == 1, "zwei Clips auseinander geschoben")
+        mg.toggleMagnet()
+        check(mg.project.magnet && Edit.gaps(in: mg.project.tracks[0]).isEmpty && abs(mg.project.duration - (gapDur - 2)) < 0.001,
+              "Magnet an: Clips ziehen sich zusammen")
+        mg.undo()
+        check(!mg.project.magnet && Edit.gaps(in: mg.project.tracks[0]).count == 1, "⌘Z: Lücke und Magnet aus wieder da")
+        await mg.importFiles([musik])
+        mg.toggleMagnet()
+        check(Edit.gaps(in: mg.project.tracks[0]).count == 1 && mg.message?.contains("bleibt die Lücke") == true,
+              "läuft Musik drunter: Lücke bleibt, Hinweis nennt den Weg")
+        mg.closeGaps(track: mg.project.tracks[0].id)
+        check(Edit.gaps(in: mg.project.tracks[0]).isEmpty && mg.project.tracks[1].clips[0].start == 0,
+              "„Lücken dieser Spur schließen“: nur diese Spur rückt zusammen")
 
         // Originale unverändert?
         check((try? Data(contentsOf: anna)) == (try? Data(contentsOf: anna)) && fm.fileExists(atPath: anna.path),
@@ -527,6 +634,18 @@ enum SelfTest {
         var meter = LoudnessMeter(channels: 2)
         s.withUnsafeBufferPointer { meter.add($0) }
         return (meter.integrated, 20 * log10(Double(max(meter.peak, 1e-9))), Double(s.count / 2) / 48_000)
+    }
+
+    /// Stärke eines Sinustons (linker Kanal) zwischen `a` und `b` Sekunden
+    static func toneAmp(_ s: [Float], freq: Double, _ a: Double, _ b: Double) -> Double {
+        let i0 = Int(a * 48_000), i1 = Int(b * 48_000)
+        var si = 0.0, co = 0.0
+        for i in i0..<i1 {
+            let ph = 2 * Double.pi * freq * Double(i) / 48_000
+            si += Double(s[2 * i]) * sin(ph)
+            co += Double(s[2 * i]) * cos(ph)
+        }
+        return 2 * sqrt(si * si + co * co) / Double(i1 - i0)
     }
 
     static func rmsDB(_ s: [Float], _ a: Double, _ b: Double) -> Double {
