@@ -1,0 +1,184 @@
+import AppKit
+import SwiftUI
+
+/// Einstellungen von Nimble Cut (UserDefaults). Bisher: der Speicherordner, den „Sichern unter“ und „Exportieren“
+/// vorschlagen. Prüfprogramme setzen `shared` auf eine eigene Instanz mit eigener Domäne.
+@MainActor
+final class AppSettings: ObservableObject {
+    static var shared = AppSettings()
+
+    private let defaults: UserDefaults
+    private static let saveFolderKey = "saveFolder"
+
+    /// Standard: Dokumente/Nimble Cut (wird erst angelegt, wenn wirklich etwas gesichert wird)
+    nonisolated static var defaultSaveFolder: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Nimble Cut", isDirectory: true)
+    }
+
+    @Published private(set) var saveFolder: URL
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let path = defaults.string(forKey: Self.saveFolderKey), !path.isEmpty {
+            saveFolder = URL(fileURLWithPath: path, isDirectory: true)
+        } else {
+            saveFolder = Self.defaultSaveFolder
+        }
+    }
+
+    var isDefaultSaveFolder: Bool { saveFolder.standardizedFileURL == Self.defaultSaveFolder.standardizedFileURL }
+
+    func setSaveFolder(_ url: URL) {
+        let folder = url.standardizedFileURL
+        guard folder != saveFolder.standardizedFileURL else { return }
+        saveFolder = folder
+        defaults.set(folder.path, forKey: Self.saveFolderKey)
+    }
+
+    func resetSaveFolder() {
+        defaults.removeObject(forKey: Self.saveFolderKey)
+        if !isDefaultSaveFolder { saveFolder = Self.defaultSaveFolder }
+    }
+
+    /// Ordner für Sichern-/Export-Fenster. Fehlt er, wird er angelegt; klappt das nicht (z. B. Laufwerk fehlt),
+    /// nil – dann nimmt macOS den zuletzt benutzten Ordner.
+    func usableSaveFolder() -> URL? {
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: saveFolder.path, isDirectory: &isDir) { return isDir.boolValue ? saveFolder : nil }
+        do {
+            try FileManager.default.createDirectory(at: saveFolder, withIntermediateDirectories: true)
+            return saveFolder
+        } catch {
+            return nil
+        }
+    }
+
+    /// Lesbarer Pfad mit ~ statt /Users/<name>
+    var saveFolderDisplay: String { (saveFolder.path as NSString).abbreviatingWithTildeInPath }
+}
+
+// MARK: - Fenster
+
+@MainActor
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    static var shared: SettingsWindowController?
+
+    static func show() {
+        let c = shared ?? SettingsWindowController()
+        shared = c
+        c.window?.center()
+        c.showWindow(nil)
+        c.window?.makeKeyAndOrderFront(nil)
+    }
+
+    init() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 300),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Einstellungen"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Theme.background
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.contentView = NSHostingView(rootView: SettingsView(settings: AppSettings.shared, actions: SettingsActions(
+            choose: { [weak window] in Self.chooseFolder(for: window) },
+            reveal: {
+                if let folder = AppSettings.shared.usableSaveFolder() { NSWorkspace.shared.open(folder) }
+            },
+            reset: { AppSettings.shared.resetSaveFolder() })))
+        super.init(window: window)
+        window.delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func chooseFolder(for window: NSWindow?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Auswählen"
+        panel.message = "Hier schlägt Nimble Cut neue Projekte und Exporte vor."
+        panel.directoryURL = AppSettings.shared.usableSaveFolder()
+        panel.beginSheetModal(for: window) { r in
+            guard r == .OK, let url = panel.url else { return }
+            AppSettings.shared.setSaveFolder(url)
+        }
+    }
+}
+
+struct SettingsActions {
+    var choose: () -> Void
+    var reveal: () -> Void
+    var reset: () -> Void
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: AppSettings
+    let actions: SettingsActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Speicherordner").font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 10) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Theme.accentColor)
+                    Text(settings.saveFolderDisplay)
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(settings.saveFolder.path)
+                    Spacer(minLength: 8)
+                    Button("Ändern …") { actions.choose() }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: Theme.lane)))
+                Text("Hier schlägt Nimble Cut neue Projekte und Exporte vor. Deine Aufnahmen bleiben, wo sie sind.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 14) {
+                    Button("Im Finder zeigen") { actions.reveal() }
+                    if !settings.isDefaultSaveFolder {
+                        Button("Zurücksetzen auf Dokumente/Nimble Cut") { actions.reset() }
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accentColor)
+                .font(.system(size: 11))
+            }
+            .padding(20)
+
+            Spacer(minLength: 0)
+
+            SettingsFooter()
+        }
+        .frame(width: 520, height: 300)
+        .background(Color(nsColor: Theme.background))
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Footer-Zeile (Vibecoding-Pflicht): Blog-Link · Version · © Jahr
+struct SettingsFooter: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Button("leben-offroad.de") { NSWorkspace.shared.open(URL(string: "https://leben-offroad.de")!) }
+                .buttonStyle(.plain)
+                .onHover { inside in (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+            Text("·")
+            Text("v\(AppDelegate.version)")
+            Text("·")
+            Text("© \(String(Calendar.current.component(.year, from: Date()))) Leben Offroad")
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: Theme.header))
+    }
+}

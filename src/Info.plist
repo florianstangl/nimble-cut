@@ -6,28 +6,6 @@
 	<string>de</string>
 	<key>CFBundleDisplayName</key>
 	<string>Nimble Cut</string>
-	<key>CFBundleExecutable</key>
-	<string>NimbleCut</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon</string>
-	<key>CFBundleIdentifier</key>
-	<string>de.florian.nimblecut</string>
-	<key>CFBundleName</key>
-	<string>Nimble Cut</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
-	<key>CFBundleVersion</key>
-	<string>10</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
-	<key>LSApplicationCategoryType</key>
-	<string>public.app-category.music</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
-	<key>NSHumanReadableCopyright</key>
-	<string>Nimble Cut · © Leben Offroad</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -56,17 +34,39 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleExecutable</key>
+	<string>NimbleCut</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>de.florian.nimblecut</string>
+	<key>CFBundleName</key>
+	<string>Nimble Cut</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.2</string>
+	<key>CFBundleVersion</key>
+	<string>20</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Nimble Cut · © Leben Offroad</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>de.florian.nimblecut.project</string>
-			<key>UTTypeDescription</key>
-			<string>Nimble-Cut-Projekt</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.json</string>
 			</array>
+			<key>UTTypeDescription</key>
+			<string>Nimble-Cut-Projekt</string>
+			<key>UTTypeIdentifier</key>
+			<string>de.florian.nimblecut.project</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

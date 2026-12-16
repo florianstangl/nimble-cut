@@ -20,6 +20,11 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - Offen aus Phase 1: Import von MP3 ist eingebaut, aber nicht mit einer echten MP3-Datei geprüft (macOS kann keine MP3
   erzeugen) – beim ersten echten Podcast-Import einmal gegenprüfen.
 
+## Zwischendurch (0.2)
+- [x] Leere Zeitleiste zeigt ein großes Plus – Klick öffnet die Dateiauswahl (0.2)
+- [x] Einstellungen (Zahnrad, ⌘,): Speicherordner für Projekte und Exporte, Versionszeile im Footer (0.2)
+- [x] Neues App-Symbol: Nimbles drei Punkte mit geschwungener Linie in Bernstein (0.2)
+
 ## Phase 2 – Podcast komfortabel (erst wenn Phase 1 steht und der Besitzer will)
 - [ ] Videospur (einfach): Video anzeigen und mitschneiden, Export als MP4 (in Phase 1 bewusst weggelassen)
 - [ ] Pausen finden: leiser als Schwelle länger als X s; bei mehreren Spuren nur, wenn alle still sind.

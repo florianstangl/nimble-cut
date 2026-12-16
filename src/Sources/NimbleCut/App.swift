@@ -6,7 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     private var pendingOpen: [URL] = []
 
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1" }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -108,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func cutSettings(_ sender: Any?) { SettingsWindowController.show() }
+
     @objc func cutAbout(_ sender: Any?) {
         let year = Calendar.current.component(.year, from: Date())
         let credits = NSMutableAttributedString()
@@ -155,6 +157,8 @@ enum MainMenu {
 
         let app = submenu(main, "Nimble Cut")
         app.addItem(item("Über Nimble Cut", #selector(AppDelegate.cutAbout(_:))))
+        app.addItem(.separator())
+        app.addItem(item("Einstellungen …", #selector(AppDelegate.cutSettings(_:)), ","))
         app.addItem(.separator())
         app.addItem(item("Nimble Cut ausblenden", #selector(NSApplication.hide(_:)), "h"))
         let others = item("Andere ausblenden", #selector(NSApplication.hideOtherApplications(_:)), "h")

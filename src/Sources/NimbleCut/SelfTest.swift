@@ -56,6 +56,51 @@ enum SelfTest {
         try "nichts".write(to: falsch, atomically: true, encoding: .utf8)
         for u in [anna, markus, musik, kamera] { check(fm.fileExists(atPath: u.path), "erzeugt: \(u.lastPathComponent)") }
 
+        // MARK: Leeres Projekt: großes Plus
+        print("— Leeres Projekt")
+        let suiteName = "de.florian.nimblecut.pruefen"
+        UserDefaults().removePersistentDomain(forName: suiteName)
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        AppSettings.shared = AppSettings(defaults: testDefaults)
+        do {
+            let empty = ProjectModel()
+            let ec = EditorWindowController(model: empty)
+            ec.window!.setContentSize(NSSize(width: 1200, height: 560))
+            ec.window!.contentView?.layoutSubtreeIfNeeded()
+            var asked = 0
+            ec.timeline.onAddFiles = { asked += 1 }
+            if let r = ec.timeline.emptyAddRect {
+                check(r.midX > ec.timeline.bounds.midX && r.minY > TimelineMetrics.rulerHeight, "Plus mittig in der leeren Zeitleiste")
+                click(ec.timeline, NSPoint(x: r.midX, y: r.minY + TimelineMetrics.emptyPlusRadius))
+                check(asked == 1, "Klick aufs Plus öffnet die Dateiauswahl")
+                click(ec.timeline, NSPoint(x: TimelineMetrics.headerWidth + 20, y: ec.timeline.bounds.maxY - 20))
+                check(asked == 1, "Klick daneben öffnet nichts")
+            } else {
+                check(false, "Plus in der leeren Zeitleiste")
+            }
+            snapshot(ec.window!.contentView!, folder.appendingPathComponent("leer.png"))
+            ec.close()
+        }
+
+        // MARK: Einstellungen
+        print("— Einstellungen")
+        let settings = AppSettings.shared
+        check(settings.saveFolder == AppSettings.defaultSaveFolder && settings.isDefaultSaveFolder,
+              "Speicherordner anfangs Dokumente/Nimble Cut")
+        let chosen = folder.appendingPathComponent("Speicher/Podcasts", isDirectory: true)
+        settings.setSaveFolder(chosen)
+        check(AppSettings(defaults: testDefaults).saveFolder.resolvingSymlinksInPath().path == chosen.resolvingSymlinksInPath().path, "Speicherordner bleibt nach Neustart")
+        let usable = settings.usableSaveFolder()
+        check(usable?.resolvingSymlinksInPath().path == chosen.resolvingSymlinksInPath().path && fm.fileExists(atPath: chosen.path),
+              "fehlender Speicherordner wird beim Sichern angelegt")
+        let settingsWindow = SettingsWindowController()
+        settingsWindow.window!.contentView!.layoutSubtreeIfNeeded()
+        snapshot(settingsWindow.window!.contentView!, folder.appendingPathComponent("einstellungen.png"))
+        settingsWindow.close()
+        settings.resetSaveFolder()
+        check(settings.isDefaultSaveFolder && testDefaults.string(forKey: "saveFolder") == nil, "Zurücksetzen auf Standard")
+        settings.setSaveFolder(chosen)
+
         // MARK: Import
         print("— Import")
         let model = ProjectModel()
@@ -112,6 +157,7 @@ enum SelfTest {
         window.contentView?.layoutSubtreeIfNeeded()
         let tl = controller.timeline
         tl.zoomToFit()
+        check(tl.emptyAddRect == nil, "mit Aufnahmen kein Plus mehr")
         check(tl.bounds.width > 1000 && tl.bounds.height > 400, "Zeitleiste hat Platz (\(tl.bounds.size))")
         check(abs(tl.time(tl.bounds.maxX - 24) - 40) < 0.5, "Zoom passt das Projekt ein")
         tl.zoom(by: 2, anchorX: tl.x(10))
@@ -325,6 +371,7 @@ enum SelfTest {
         check((try? Data(contentsOf: anna)) == (try? Data(contentsOf: anna)) && fm.fileExists(atPath: anna.path),
               "Originale liegen unverändert da")
         controller.close()
+        UserDefaults().removePersistentDomain(forName: suiteName)
     }
 
     static func undoDepth(_ m: ProjectModel) -> Int { m.undoCount }

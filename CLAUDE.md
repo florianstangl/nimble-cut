@@ -14,8 +14,9 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   speichert; Autosave/Wiederherstellung in `~/Library/Application Support/Nimble Cut`, Wellenform-Cache in
   `~/Library/Caches/de.florian.nimblecut`. Offline, ohne Account, ohne Tracking, ohne Netzzugriff.
 - Schrift: macOS-Systemschrift (SF) statt Barlow Condensed.
-- Footer-Pflicht: Versionszeile im Fenster „Über Nimble Cut“ („Nimble Cut 0.1 · leben-offroad.de · © <Jahr> Leben Offroad“,
-  Jahr dynamisch). Keine Werbung, kein Banner im Arbeitsfenster.
+- Footer-Pflicht: Versionszeile unten im Einstellungsfenster (Zahnrad oben rechts bzw. ⌘,) und im Fenster
+  „Über Nimble Cut“: „leben-offroad.de · v0.2 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
+  Arbeitsfenster.
 - Originaldateien werden **nie** verändert: Schnitte, Lautstärke, Verschiebungen sind nur Angaben im Projekt.
 - Kein Apple-Entwicklerkonto; lokale Signatur (ad hoc oder „Nimble Lokal“, falls vorhanden).
 
@@ -24,8 +25,10 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   Spurköpfe `#19191B` (alles in `Theme.swift`).
 - Akzent **Bernstein `#F5A524`**: Abspiellinie, Auswahl, Magnet an, Lautstärke-Linie beim Ziehen.
 - Spurfarben (Wellenform): Stimme Sand `#C9B89A`, Musik Salbei `#8FB39A`, später Video Schieferblau `#7A8CA8`.
-- App-Symbol „Welle mit Schnitt“: Graphit `#383838`→`#1A1A1A` wie Nimble, helle Wellenbalken `#F5F5F5`, durch die eine
-  schmale Lücke in Bernstein schneidet (`Icon/make_icon.swift` erzeugt Iconset und PNG).
+- App-Symbol (ab 0.2): Graphit-Fläche wie Nimble, darauf Nimbles drei aufsteigende Punkte in Bernstein
+  (`#F5A524`→`#FFC85C`, Deckkraft wachsend), verbunden durch eine feine geschwungene Linie entlang Nimbles Bogen
+  (`Icon/make_icon.swift` erzeugt Iconset und PNG).
+- Leere Zeitleiste: großes Plus in Bernstein (Kreis + Plus) mit „Aufnahmen hinzufügen“ – Klick öffnet die Dateiauswahl.
 
 ## Bauen
 - `bash build.sh` → baut mit SwiftPM (nur Command Line Tools, `DEVELOPER_DIR=/Library/Developer/CommandLineTools`),
@@ -73,6 +76,9 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   Wellen neu zeichnet. Tasten ohne ⌘ in `handleKey` (Leertaste, S, ⌫, M, ←/→, esc).
 - `EditorWindow.swift` – Fenster (`EditorWindow` leitet Tasten ohne ⌘ an die Zeitleiste, außer in Textfeldern),
   obere Leiste/Statuszeile (SwiftUI), Export-Dialog, Menübefehle über die Responder-Kette (`cut…:`).
+- `Settings.swift` – `AppSettings` (UserDefaults; bisher Speicherordner, Standard Dokumente/Nimble Cut, den „Sichern unter“
+  und „Exportieren“ vorschlagen, wird erst beim Sichern angelegt), Einstellungsfenster mit Footer-Zeile. Prüfprogramme
+  setzen `AppSettings.shared` auf eine eigene UserDefaults-Domäne.
 - `App.swift` – Start, Wiederherstellung, Öffnen, Menüs, „Über Nimble Cut“ (Footer-Zeile). `main.swift` startet die App
   bzw. im Debug-Build das Prüfprogramm.
 

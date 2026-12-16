@@ -1,52 +1,95 @@
-// Erzeugt das App-Symbol „Welle mit Schnitt“: Graphit-Grund wie Nimble, helle Wellenbalken, eine schmale
-// Lücke in Bernstein schneidet durch die Welle.
-// Aufruf (im Ordner src):  swift Icon/make_icon.swift
+// Erzeugt das App-Symbol von Nimble Cut: Graphit-Grund wie Nimble, darauf Nimbles drei aufsteigende Punkte in
+// Bernstein, verbunden durch eine feine geschwungene Linie (Nimbles Sprung-Bogen).
+// Aufruf (im Ordner src):  swift Icon/make_icon.swift [Zielordner]
 import AppKit
 
-let graphiteTop = NSColor(srgbRed: 0x38 / 255.0, green: 0x38 / 255.0, blue: 0x38 / 255.0, alpha: 1)
-let graphiteBottom = NSColor(srgbRed: 0x1A / 255.0, green: 0x1A / 255.0, blue: 0x1A / 255.0, alpha: 1)
-let light = NSColor(srgbRed: 0xF5 / 255.0, green: 0xF5 / 255.0, blue: 0xF5 / 255.0, alpha: 1)
+let amberLight = NSColor(srgbRed: 0xFF / 255.0, green: 0xC8 / 255.0, blue: 0x5C / 255.0, alpha: 1)
 let amber = NSColor(srgbRed: 0xF5 / 255.0, green: 0xA5 / 255.0, blue: 0x24 / 255.0, alpha: 1)
+
+/// Nimbles Bogen im 1024er-Raster (y nach oben): von links unten zum großen Punkt rechts oben
+let p0 = NSPoint(x: 200, y: 318), p1 = NSPoint(x: 410, y: 318), p2 = NSPoint(x: 560, y: 430), p3 = NSPoint(x: 681, y: 616)
+let endRadius: CGFloat = 100
+
+func bezier(_ t: CGFloat) -> NSPoint {
+    let u = 1 - t
+    let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+    return NSPoint(x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y)
+}
+
+func tangent(_ t: CGFloat) -> NSPoint {
+    let u = 1 - t
+    let x = 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x)
+    let y = 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y)
+    let l = max(0.0001, hypot(x, y))
+    return NSPoint(x: x / l, y: y / l)
+}
+
+/// Linie entlang des Bogens, seitlich um `offset(t)` verschoben
+func linePath(steps: Int = 360, offset: (CGFloat) -> CGFloat) -> NSBezierPath {
+    let path = NSBezierPath()
+    for i in 0...steps {
+        let t = CGFloat(i) / CGFloat(steps)
+        let p = bezier(t), d = tangent(t)
+        let o = offset(t)
+        let q = NSPoint(x: p.x - d.y * o, y: p.y + d.x * o)
+        if i == 0 { path.move(to: q) } else { path.line(to: q) }
+    }
+    return path
+}
+
+func fillAmber(_ path: NSBezierPath) {
+    NSGraphicsContext.saveGraphicsState()
+    path.addClip()
+    NSGradient(starting: amber, ending: amberLight)!.draw(in: path.bounds.insetBy(dx: -2, dy: -2), angle: 45)
+    NSGraphicsContext.restoreGraphicsState()
+}
+
+func strokeAmber(_ path: NSBezierPath, width: CGFloat) {
+    let outline = NSBezierPath(cgPath: path.cgPath.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 4))
+    fillAmber(outline)
+}
+
+func circle(_ c: NSPoint, _ r: CGFloat) -> NSBezierPath {
+    NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+}
 
 func render(_ px: Int) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let s = CGFloat(px)
-    // macOS-Raster: Inhalt 824/1024 mit Rand, Ecken ~ 185/1024
-    let inset = s * 100 / 1024
-    let body = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
-    let shape = NSBezierPath(roundedRect: body, xRadius: s * 185 / 1024, yRadius: s * 185 / 1024)
-    NSGradient(starting: graphiteTop, ending: graphiteBottom)!.draw(in: shape, angle: -90)
+    let ctx = NSGraphicsContext.current!.cgContext
+    ctx.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
 
-    // Welle: 11 Balken, symmetrisch um die Mitte, Höhen wie Sprache mit kurzer Pause
-    let heights: [CGFloat] = [0.18, 0.34, 0.58, 0.42, 0.74, 0.50, 0.30, 0.62, 0.86, 0.46, 0.22]
-    let n = CGFloat(heights.count)
-    let area = body.insetBy(dx: body.width * 0.15, dy: body.height * 0.22)
-    let pitch = area.width / n
-    let barW = pitch * 0.56
-    light.setFill()
-    for (i, h) in heights.enumerated() {
-        let x = area.minX + CGFloat(i) * pitch + (pitch - barW) / 2
-        let bh = max(barW, area.height * h)
-        let r = NSRect(x: x, y: area.midY - bh / 2, width: barW, height: bh)
-        NSBezierPath(roundedRect: r, xRadius: barW / 2, yRadius: barW / 2).fill()
+    // Fläche wie Nimble: Graphit, leichter Verlauf, Schatten, feiner Lichtrand
+    let body = NSRect(x: 100, y: 100, width: 824, height: 824)
+    let shape = NSBezierPath(roundedRect: body, xRadius: 186, yRadius: 186)
+    NSGraphicsContext.saveGraphicsState()
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+    shadow.shadowOffset = NSSize(width: 0, height: -14)
+    shadow.shadowBlurRadius = 28
+    shadow.set()
+    NSColor(white: 0.13, alpha: 1).setFill()
+    shape.fill()
+    NSGraphicsContext.restoreGraphicsState()
+    NSGradient(starting: NSColor(white: 0.22, alpha: 1), ending: NSColor(white: 0.10, alpha: 1))!.draw(in: shape, angle: -90)
+    NSColor(white: 1, alpha: 0.10).setStroke()
+    let rim = NSBezierPath(roundedRect: body.insetBy(dx: 2, dy: 2), xRadius: 184, yRadius: 184)
+    rim.lineWidth = 3
+    rim.stroke()
+
+    // Nimbles drei Punkte (Größe und Deckkraft wachsen), verbunden durch eine feine geschwungene Linie
+    NSGraphicsContext.saveGraphicsState()
+    ctx.setAlpha(0.55)
+    strokeAmber(linePath { _ in 0 }, width: 14)
+    NSGraphicsContext.restoreGraphicsState()
+    for (t, r, a) in [(CGFloat(0.0), CGFloat(52), CGFloat(0.45)), (0.5, 72, 0.72), (1.0, endRadius, 1.0)] {
+        NSGraphicsContext.saveGraphicsState()
+        ctx.setAlpha(a)
+        fillAmber(circle(bezier(t), r))
+        NSGraphicsContext.restoreGraphicsState()
     }
-
-    // Schnitt: schmale schräge Lücke in Grundfarbe, darin eine feine Bernstein-Linie
-    let cx = area.minX + 6 * pitch
-    let cut = NSBezierPath()
-    let tilt = body.height * 0.06
-    cut.move(to: NSPoint(x: cx - tilt, y: body.minY + body.height * 0.14))
-    cut.line(to: NSPoint(x: cx + tilt, y: body.maxY - body.height * 0.14))
-    cut.lineWidth = pitch * 0.62
-    cut.lineCapStyle = .round
-    NSColor(srgbRed: 0x2A / 255.0, green: 0x2A / 255.0, blue: 0x2A / 255.0, alpha: 1).setStroke()
-    cut.stroke()
-    cut.lineWidth = max(1, pitch * 0.2)
-    amber.setStroke()
-    cut.stroke()
 
     NSGraphicsContext.restoreGraphicsState()
     return rep

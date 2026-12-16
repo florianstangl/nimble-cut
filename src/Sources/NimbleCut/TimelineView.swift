@@ -15,6 +15,8 @@ enum TimelineMetrics {
     static let maxPxPerSec = 2_000.0
     /// Einrasten (Magnet) in Bildpunkten
     static let snapDistance: CGFloat = 8
+    /// Großes Plus in der leeren Zeitleiste
+    static let emptyPlusRadius: CGFloat = 34
 }
 
 /// Die Zeitleiste: Lineal, Spurköpfe, Clips mit Wellenform und Lautstärke-Linie, Abspiellinie.
@@ -40,6 +42,9 @@ final class TimelineView: NSView {
     private var snapTime: Double?
     private var gainLabel: (text: String, at: NSPoint)?
     private var dropHighlight: (track: Int?, time: Double)?
+    private var hoverAdd = false
+    /// Klick auf das Plus in der leeren Zeitleiste (öffnet die Dateiauswahl)
+    var onAddFiles: (() -> Void)?
     /// Zählt `draw`-Aufrufe (Prüfprogramm)
     private(set) var drawCount = 0
 
@@ -347,14 +352,44 @@ final class TimelineView: NSView {
         NSRect(x: 0, y: M.rulerHeight - 1, width: bounds.width, height: 1).fill()
     }
 
+    /// Mittelpunkt des großen Plus in der leeren Zeitleiste
+    private var emptyCenter: NSPoint {
+        NSPoint(x: M.headerWidth + (bounds.width - M.headerWidth) / 2, y: max(M.rulerHeight + 60, bounds.midY - 24))
+    }
+
+    /// Klickfläche „Neues beginnen“: Plus und Beschriftung (nur solange das Projekt leer ist)
+    var emptyAddRect: NSRect? {
+        guard model.project.tracks.isEmpty else { return nil }
+        let c = emptyCenter
+        return NSRect(x: c.x - 170, y: c.y - M.emptyPlusRadius - 6, width: 340, height: M.emptyPlusRadius * 2 + 70)
+    }
+
     private func drawEmptyState() {
-        let c = NSPoint(x: M.headerWidth + (bounds.width - M.headerWidth) / 2, y: bounds.midY)
-        let title = "Aufnahmen hierher ziehen"
-        let sub = "WAV, M4A, MP3, AIFF – von Videos (MOV, MP4) wird der Ton übernommen"
+        let c = emptyCenter
+        let r = M.emptyPlusRadius
+        let circle = NSBezierPath(ovalIn: NSRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+        Theme.accent.withAlphaComponent(hoverAdd ? 0.22 : 0.10).setFill()
+        circle.fill()
+        Theme.accent.withAlphaComponent(hoverAdd ? 1 : 0.85).setStroke()
+        circle.lineWidth = 2
+        circle.stroke()
+        let plus = NSBezierPath()
+        let arm = r * 0.42
+        plus.move(to: NSPoint(x: c.x - arm, y: c.y))
+        plus.line(to: NSPoint(x: c.x + arm, y: c.y))
+        plus.move(to: NSPoint(x: c.x, y: c.y - arm))
+        plus.line(to: NSPoint(x: c.x, y: c.y + arm))
+        plus.lineWidth = 3.5
+        plus.lineCapStyle = .round
+        Theme.accent.setStroke()
+        plus.stroke()
+
+        let title = "Aufnahmen hinzufügen"
+        let sub = "Klicken oder Dateien hierher ziehen · WAV, M4A, MP3, AIFF, Ton aus MOV/MP4"
         let a = attrs(17, Theme.text, .medium), b = attrs(12, Theme.secondaryText, .regular)
         let ts = (title as NSString).size(withAttributes: a), ss = (sub as NSString).size(withAttributes: b)
-        (title as NSString).draw(at: NSPoint(x: c.x - ts.width / 2, y: c.y - ts.height - 4), withAttributes: a)
-        (sub as NSString).draw(at: NSPoint(x: c.x - ss.width / 2, y: c.y + 4), withAttributes: b)
+        (title as NSString).draw(at: NSPoint(x: c.x - ts.width / 2, y: c.y + r + 16), withAttributes: a)
+        (sub as NSString).draw(at: NSPoint(x: c.x - ss.width / 2, y: c.y + r + 16 + ts.height + 4), withAttributes: b)
     }
 
     private func drawBadge(_ s: String, at p: NSPoint) {
@@ -385,7 +420,14 @@ final class TimelineView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if let (i, c) = hitClip(p), abs(p.y - gainY(c.gain, in: clipRect(c, track: i))) <= M.gainGrab {
+        let overAdd = emptyAddRect?.contains(p) ?? false
+        if overAdd != hoverAdd {
+            hoverAdd = overAdd
+            needsDisplay = true
+        }
+        if overAdd {
+            NSCursor.pointingHand.set()
+        } else if let (i, c) = hitClip(p), abs(p.y - gainY(c.gain, in: clipRect(c, track: i))) <= M.gainGrab {
             NSCursor.openHand.set()
         } else {
             NSCursor.arrow.set()
@@ -395,6 +437,12 @@ final class TimelineView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
+        if let r = emptyAddRect, r.contains(p) {
+            hoverAdd = false
+            needsDisplay = true
+            onAddFiles?()
+            return
+        }
         let extend = event.modifierFlags.contains(.command) || event.modifierFlags.contains(.shift)
         drag = .none
         if p.y < M.rulerHeight {

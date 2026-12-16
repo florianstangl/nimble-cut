@@ -35,12 +35,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         window.tabbingMode = .disallowed
         super.init(window: window)
         window.delegate = self
+        timeline.onAddFiles = { [weak self] in self?.cutAddFiles(nil) }
 
         let top = NSHostingView(rootView: TopBar(model: model, transport: model.transport, actions: TopBarActions(
             zoomIn: { [weak self] in self?.timeline.zoom(by: 1.5) },
             zoomOut: { [weak self] in self?.timeline.zoom(by: 1 / 1.5) },
             fit: { [weak self] in self?.timeline.zoomToFit() },
             export: { [weak self] in self?.showExport() },
+            settings: { SettingsWindowController.show() },
             focus: { [weak self] in self?.focusTimeline() })))
         let bottom = NSHostingView(rootView: StatusBar(model: model))
         let content = NSView()
@@ -126,7 +128,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let panel = NSSavePanel()
         if let type = UTType(filenameExtension: ProjectModel.fileExtension) { panel.allowedContentTypes = [type] }
         panel.nameFieldStringValue = model.fileURL?.lastPathComponent ?? "Podcast.\(ProjectModel.fileExtension)"
-        panel.message = "Das Projekt merkt sich nur, wo deine Aufnahmen liegen – lege es am besten in denselben Ordner."
+        panel.message = "Das Projekt merkt sich nur, wo deine Aufnahmen liegen."
+        panel.directoryURL = model.projectFolder ?? AppSettings.shared.usableSaveFolder()
         panel.beginSheetModal(for: window) { [weak self] r in
             guard let self, r == .OK, let url = panel.url else { return done(false) }
             do {
@@ -204,7 +207,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
         let format = exportState.format
         panel.allowedContentTypes = [format == .m4a ? UTType.mpeg4Audio : UTType.wav]
         panel.nameFieldStringValue = "\(model.displayName == "Unbenannt" ? "Podcast" : model.displayName).\(format.fileExtension)"
-        panel.directoryURL = model.projectFolder
+        panel.directoryURL = AppSettings.shared.usableSaveFolder() ?? model.projectFolder
         panel.beginSheetModal(for: sheet) { [weak self] r in
             guard let self, r == .OK, let url = panel.url else { return }
             self.runExport(to: url)
@@ -246,6 +249,7 @@ struct TopBarActions {
     var zoomOut: () -> Void
     var fit: () -> Void
     var export: () -> Void
+    var settings: () -> Void
     var focus: () -> Void
 }
 
@@ -298,6 +302,15 @@ struct TopBar: View {
                 .buttonStyle(AccentButtonStyle())
                 .disabled(model.project.isEmpty)
                 .help("Als M4A oder WAV sichern (⌘E)")
+
+            Button { actions.settings() } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Einstellungen (⌘,)")
         }
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
