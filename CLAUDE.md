@@ -6,17 +6,19 @@ Lautstärke anpassen, als Datei für Spotify & Co. exportieren. Ersatz für Film
 Kein KI-Schnickschnack, nicht so umfangreich wie Audacity. Alles auf Deutsch.
 
 Projektordner `Vibe-Coding/Nimble/NimbleCut` (Quellcode in `src`), eigenes Git-Repo (Branch `main`), Remote `origin` =
-`florianstangl/nimble-cut` (privat, seit 0.3). Pushen nur auf ausdrücklichen Wunsch; vor dem Öffentlichstellen README,
-LICENSE (MIT) und SECURITY.md ergänzen. Nimble selbst (`../src`) wird aus diesem Projekt nicht geändert;
+`florianstangl/nimble-cut` (**öffentlich** seit 0.6, MIT; README, LICENSE, SECURITY.md im Repo-Wurzelordner). Pushen nur
+auf ausdrücklichen Wunsch. Alles hier ist öffentlich lesbar: keine persönlichen Angaben, Schlüssel oder Pfade zu
+privaten Daten in Code, Doku oder Commit-Texten. Nimble selbst (`../src`) wird aus diesem Projekt nicht geändert;
 Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verlinkt.
 
 ## Abweichungen von den Vibecoding-Grundregeln (wie bei Nimble)
 - Native macOS-App (Swift, AppKit + SwiftUI) statt Single-File-HTML. Projekte liegen als Datei dort, wo der Nutzer sie
   speichert; Autosave/Wiederherstellung in `~/Library/Application Support/Nimble Cut`, Wellenform-Cache in
-  `~/Library/Caches/de.florian.nimblecut`. Offline, ohne Account, ohne Tracking, ohne Netzzugriff.
+  `~/Library/Caches/de.florian.nimblecut`. Ohne Account, ohne Tracking. Einzige Verbindung ins Netz: die Update-Suche
+  bei GitHub (wie bei Nimble, abschaltbar); sonst offline.
 - Schrift: macOS-Systemschrift (SF) statt Barlow Condensed.
 - Footer-Pflicht: Versionszeile unten im Einstellungsfenster (Zahnrad oben rechts bzw. ⌘,) und im Fenster
-  „Über Nimble Cut“: „leben-offroad.de · v0.5 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
+  „Über Nimble Cut“: „leben-offroad.de · v0.6 · © <Jahr> Leben Offroad“ (Jahr dynamisch). Keine Werbung, kein Banner im
   Arbeitsfenster.
 - Originaldateien werden **nie** verändert: Schnitte, Lautstärke, Verschiebungen sind nur Angaben im Projekt.
 - Kein Apple-Entwicklerkonto; lokale Signatur (ad hoc oder „Nimble Lokal“, falls vorhanden).
@@ -36,7 +38,7 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
   Bernstein) – das Menü oben ist nur zusätzlich da. Spurkopf unten: Auge (ausblenden), Schloss (sperren), „⋯“
   (gleiches Menü wie Rechtsklick); aktiv = Bernstein. Spurname in normaler Schrift, umbrechend (bis 4 Zeilen), voller
   Name als Hinweis. Gesperrte Clips: gestrichelter Bernstein-Rand + Schloss; ausgeblendete Spuren blass.
-  Der Besitzer sieht nicht mehr so gut: lieber größer und beschriftet als knapp.
+  Lieber größer und beschriftet als knapp.
 
 ## Bauen
 - `bash build.sh` → baut mit SwiftPM (nur Command Line Tools, `DEVELOPER_DIR=/Library/Developer/CommandLineTools`),
@@ -121,6 +123,11 @@ Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verli
 - `Settings.swift` – `AppSettings` (UserDefaults; Spurhöhe für alle Spuren, Speicherordner, Standard Dokumente/Nimble Cut, den „Sichern unter“
   und „Exportieren“ vorschlagen, wird erst beim Sichern angelegt), Einstellungsfenster mit Footer-Zeile. Prüfprogramme
   setzen `AppSettings.shared` auf eine eigene UserDefaults-Domäne.
+- `Update.swift` – aus Nimble kopiert: `UpdateCheck` (GitHub-Releases von `florianstangl/nimble-cut`, höchstens einmal am
+  Tag, abschaltbar; gefunden → Bernstein-Knopf „Update X“ in der Leiste statt Fenster beim Schneiden; von Hand über
+  Menü/Einstellungen) und `Updater` (DMG/ZIP/App → Kennung `de.florian.nimblecut` + Signatur „Nimble Signatur“
+  prüfen → neben die App kopieren, erneut prüfen, ersetzen, neu starten; Beenden sichert die Projekte). Das Release
+  muss `NimbleCut_v<V>.dmg` tragen. Prüfprogramm: ohne Netz (`UpdateCheck.networkAllowed = false`, eigene Domäne).
 - `App.swift` – Start, Wiederherstellung, Öffnen, Menüs, „Über Nimble Cut“ (Footer-Zeile). `main.swift` startet die App
   bzw. im Debug-Build das Prüfprogramm.
 

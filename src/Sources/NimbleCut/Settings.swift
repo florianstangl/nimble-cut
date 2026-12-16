@@ -97,7 +97,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Einstellungen"
         window.appearance = NSAppearance(named: .darkAqua)
@@ -208,11 +208,13 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.top, 20)
 
+            UpdateSettingsSection(check: UpdateCheck.shared)
+
             Spacer(minLength: 0)
 
             SettingsFooter()
         }
-        .frame(width: 520, height: 500)
+        .frame(width: 520, height: 640)
         .background(Color(nsColor: Theme.background))
         .environment(\.colorScheme, .dark)
     }

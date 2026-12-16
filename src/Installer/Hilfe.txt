@@ -34,7 +34,9 @@ Der Befehl beendet einen hängenden Startversuch und entfernt nur den Vermerk
 • „Exportieren“ legt eine fertige Datei für Spotify & Co. an (−16 LUFS).
 
 NEUE VERSION
-Neue DMG laden, Nimble Cut wieder auf „Programme“ ziehen und ersetzen.
+Nimble Cut sucht einmal am Tag nach Updates. Gibt es eins, erscheint oben
+in der Leiste der Knopf „Update“ – ein Klick genügt. Von Hand: Menü
+„Nimble Cut“ → „Nach Updates suchen …“.
 
 KONTAKT
 Fragen, Ideen oder Fehler: kontakt.leben-offroad.de/kontakt.php

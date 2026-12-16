@@ -45,6 +45,10 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [x] Abschnitte schneller/langsamer (50–200 %), auch im Export (0.5)
 - [ ] Tempo per Anfasser direkt am Clip ziehen
 
+## Verteilung (0.6)
+- [x] Update-Suche wie bei Nimble (GitHub-Releases, Signatur „Nimble Signatur“), Knopf „Update“ in der Leiste (0.6)
+- [x] Repo öffentlich, MIT; README, SECURITY.md, Mitentwickeln-Hinweise (0.6)
+
 ## Phase 2 – Podcast komfortabel (erst wenn Phase 1 steht und der Besitzer will)
 - [ ] Videospur (einfach): Video anzeigen und mitschneiden, Export als MP4 (in Phase 1 bewusst weggelassen)
 - [x] Stille kürzen: Pausen länger als X s (auf allen Stimmen still) auf Y s kürzen, Vorschau rot markiert, ein Klick (0.3)

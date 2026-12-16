@@ -25,12 +25,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSMenu
     init(model: ProjectModel) {
         self.model = model
         timeline = TimelineView(model: model)
-        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 680),
+        let window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1340, height: 680),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                   backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.background
-        window.minSize = NSSize(width: 1260, height: 460)
+        window.minSize = NSSize(width: 1300, height: 460)
         window.timeline = timeline
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -313,6 +313,7 @@ struct TopBar: View {
     @ObservedObject var model: ProjectModel
     @ObservedObject var transport: Transport
     @ObservedObject var state: TopBarState
+    @ObservedObject var updates = UpdateCheck.shared
     let actions: TopBarActions
 
     private var empty: Bool { model.project.isEmpty }
@@ -399,6 +400,12 @@ struct TopBar: View {
                 .buttonStyle(AccentButtonStyle())
                 .disabled(empty)
                 .help("Als M4A oder WAV sichern (⌘E)")
+            if let release = updates.available {
+                BarButton(title: "Update \(release.version)", symbol: "arrow.down.circle.fill", active: true,
+                          help: "Nimble Cut \(release.version) ist da – laden, Signatur prüfen, neu starten") {
+                    updates.offerAvailable()
+                }
+            }
             BarButton(title: "Einstellungen", symbol: "gearshape", help: "Einstellungen (⌘,)") { actions.settings() }
         }
         .padding(.horizontal, 10)

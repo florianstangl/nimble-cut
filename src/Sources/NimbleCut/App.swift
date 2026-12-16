@@ -6,7 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     private var pendingOpen: [URL] = []
 
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5" }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.build()
@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.open(urls) }
         }
         launched = true
+        UpdateCheck.shared.start()
         Task {
             await restoreRecovery()
             if !pendingOpen.isEmpty {
@@ -109,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func cutSettings(_ sender: Any?) { SettingsWindowController.show() }
+    @objc func cutCheckUpdates(_ sender: Any?) { UpdateCheck.shared.checkNow() }
 
     @objc func cutAbout(_ sender: Any?) {
         let year = Calendar.current.component(.year, from: Date())
@@ -117,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         style.alignment = .center
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
                                                    .paragraphStyle: style]
-        credits.append(NSAttributedString(string: "Einfacher Podcast-Schnitt – offline, ohne Konto, ohne Tracking.\n\n", attributes: base))
+        credits.append(NSAttributedString(string: "Einfacher Podcast-Schnitt – ohne Konto, ohne Tracking. Offen auf GitHub: Mitentwickeln willkommen.\n\n", attributes: base))
         var link = base
         link[.link] = URL(string: "https://leben-offroad.de")!
         credits.append(NSAttributedString(string: "leben-offroad.de", attributes: link))
@@ -157,6 +159,7 @@ enum MainMenu {
 
         let app = submenu(main, "Nimble Cut")
         app.addItem(item("Über Nimble Cut", #selector(AppDelegate.cutAbout(_:))))
+        app.addItem(item("Nach Updates suchen …", #selector(AppDelegate.cutCheckUpdates(_:))))
         app.addItem(.separator())
         app.addItem(item("Einstellungen …", #selector(AppDelegate.cutSettings(_:)), ","))
         app.addItem(.separator())

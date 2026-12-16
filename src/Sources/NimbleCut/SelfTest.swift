@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import AVFoundation
+import SwiftUI
 
 /// Prüfprogramm (nur Debug-Build): `NimbleCut --pruefen <Ordner>`.
 /// Erzeugt eigene Testdateien, öffnet nie das Mikrofon, fasst keine Nutzerdaten an (alle Ordner umgelenkt).
@@ -37,6 +38,10 @@ enum SelfTest {
         ProjectModel.supportFolder = folder.appendingPathComponent("Support")
         Waveform.cacheFolder = folder.appendingPathComponent("Cache")
         ProjectModel.autosaveDelay = 0.3
+        // Updates: eigene Domäne, kein Netz
+        UserDefaults().removePersistentDomain(forName: "de.florian.nimblecut.pruefen.update")
+        UpdateCheck.defaults = UserDefaults(suiteName: "de.florian.nimblecut.pruefen.update")!
+        UpdateCheck.networkAllowed = false
         ScrubEngine.offline = true
 
         print("— Testdateien")
@@ -559,6 +564,57 @@ enum SelfTest {
         var old = try JSONDecoder().decode(Project.self, from: Data(#"{"tracks":[{"clips":[{"mediaID":"\#(UUID().uuidString)","start":0,"length":3}]}]}"#.utf8))
         check(old.tracks[0].clips[0].speed == 1, "alte Projektdateien: Tempo 100 %")
         old.magnet = true
+
+        // MARK: Updates (ohne Netz)
+        print("— Updates")
+        check(UpdateCheck.isNewer("0.10", than: "0.9") && UpdateCheck.isNewer("1.0", than: "0.12")
+              && !UpdateCheck.isNewer("0.5", than: "0.5") && !UpdateCheck.isNewer("0.4", than: "0.5"), "Versionen vergleichen (0.10 > 0.9)")
+        let apiJSON = #"{"tag_name":"v9.9","html_url":"https://github.com/florianstangl/nimble-cut/releases/tag/v9.9","assets":[{"name":"NimbleCut.dmg","browser_download_url":"https://github.com/florianstangl/nimble-cut/releases/download/v9.9/NimbleCut.dmg"},{"name":"NimbleCut_v9.9.dmg","browser_download_url":"https://github.com/florianstangl/nimble-cut/releases/download/v9.9/NimbleCut_v9.9.dmg"}]}"#
+        let rel = try UpdateCheck.parse(Data(apiJSON.utf8))
+        check(rel?.version == "9.9" && rel?.dmg.lastPathComponent == "NimbleCut_v9.9.dmg", "GitHub-Antwort: Version 9.9, DMG mit Versionsnummer")
+        let insecure = apiJSON.replacingOccurrences(of: "https://github.com/florianstangl/nimble-cut/releases/download", with: "http://example.com")
+        check(try UpdateCheck.parse(Data(insecure.utf8)) == nil, "DMG nur über https")
+        let updates = UpdateCheck.shared
+        check(updates.automatic, "automatische Suche ist an (Standard)")
+        updates.found(UpdateCheck.Release(version: Updater.currentVersion, dmg: rel!.dmg, page: rel!.page), manual: false)
+        check(updates.available == nil, "gleiche Version: kein Update-Knopf")
+        // Leiste mit Update-Knopf muss ins kleinste Fenster passen
+        let barModel = ProjectModel()
+        let bar = NSHostingView(rootView: TopBar(model: barModel, transport: barModel.transport, state: TopBarState(),
+                                                 actions: TopBarActions(addFiles: {}, zoomIn: {}, zoomOut: {}, fit: {}, export: {},
+                                                                        settings: {}, focus: {})))
+        let plainWidth = bar.fittingSize.width
+        updates.found(rel, manual: false)
+        await sleep(0.1)
+        bar.layoutSubtreeIfNeeded()
+        let withUpdate = bar.fittingSize.width
+        check(updates.available?.version == "9.9" && withUpdate > plainWidth + 30,
+              String(format: "neue Version: Knopf „Update 9.9“ erscheint (Leiste %.0f → %.0f pt)", plainWidth, withUpdate))
+        check(withUpdate <= 1300, String(format: "Leiste mit Update-Knopf passt ins kleinste Fenster (%.0f ≤ 1300 pt)", withUpdate))
+        updates.found(nil, manual: false)
+        check(updates.available == nil, "kein Release: Knopf verschwindet")
+        // Signatur: Systemprogramm trägt Apples, nicht die Nimble-Signatur
+        let calc = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+        check(!Updater.hasNimbleSignature(calc) && Updater.hasNimbleSignature(calc, requirement: "anchor apple"),
+              "Signaturprüfung: fremde App abgelehnt, Prüfung selbst arbeitet")
+        // Gefälschtes Nimble Cut in einer DMG: wird gefunden, aber wegen fehlender Signatur abgelehnt
+        let fake = folder.appendingPathComponent("dmg-inhalt/Nimble Cut.app/Contents")
+        try fm.createDirectory(at: fake, withIntermediateDirectories: true)
+        try (["CFBundleIdentifier": "de.florian.nimblecut", "CFBundleShortVersionString": "9.9", "CFBundleVersion": "9990"] as NSDictionary)
+            .write(to: fake.appendingPathComponent("Info.plist"))
+        let fakeDMG = folder.appendingPathComponent("gefaelscht.dmg")
+        try? fm.removeItem(at: fakeDMG)
+        let made = Updater.run("/usr/bin/hdiutil", ["create", "-quiet", "-srcfolder", folder.appendingPathComponent("dmg-inhalt").path,
+                                                    "-volname", "Nimble Cut", "-fs", "HFS+", "-format", "UDZO", fakeDMG.path])
+        if made == 0 {
+            let found = try Updater.extractApp(from: fakeDMG)
+            let foundOK = found.app.lastPathComponent == "Nimble Cut.app"
+            let signed = Updater.hasNimbleSignature(found.app)
+            found.cleanUp()
+            check(foundOK && !signed, "DMG: App gefunden, ohne Nimble-Signatur abgelehnt")
+        } else {
+            check(false, "Test-DMG ließ sich nicht anlegen (hdiutil \(made))")
+        }
 
         // MARK: Lautstärke im Export genau
         print("— Lautstärke im Export")

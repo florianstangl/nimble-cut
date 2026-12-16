@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.6",
+    "date": "2026-12",
+    "summary": "Updates direkt aus der App, Nimble Cut ist jetzt quelloffen.",
+    "items": [
+      {
+        "type": "neu",
+        "text": "Updates: Nimble Cut sucht höchstens einmal am Tag auf GitHub nach einer neuen Version. Gibt es eine, erscheint oben der Knopf „Update“ – ein Klick lädt sie, prüft die Signatur und startet neu. Auch über Menü „Nach Updates suchen …“ oder Einstellungen (dort abschaltbar, mit „Update aus Datei …“)."
+      },
+      {
+        "type": "neu",
+        "text": "Quelloffen: Der Quelltext liegt öffentlich auf GitHub (MIT-Lizenz). Fehler, Ideen und Mitarbeit willkommen."
+      }
+    ]
+  },
+  {
     "version": "0.5",
     "date": "2026-12",
     "summary": "Abspiellinie ziehen klingt jetzt flüssig, Tempo zum Anhören, Abschnitte schneller oder langsamer – auch im Export.",
