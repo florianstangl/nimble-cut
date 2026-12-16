@@ -5,8 +5,9 @@ einfacher Videoschnitt). Aufnahmen von unterwegs (DJI Mic Mini 2S, RØDE, Kamera
 Lautstärke anpassen, als Datei für Spotify & Co. exportieren. Ersatz für Filmora (Abo endet Mai 2027).
 Kein KI-Schnickschnack, nicht so umfangreich wie Audacity. Alles auf Deutsch.
 
-Projektordner `Vibe-Coding/Nimble/NimbleCut` (Quellcode in `src`), eigenes Git-Repo (Branch `main`), noch **kein**
-GitHub-Repo – nichts pushen, bis der Besitzer es anlegt. Nimble selbst (`../src`) wird aus diesem Projekt nicht geändert;
+Projektordner `Vibe-Coding/Nimble/NimbleCut` (Quellcode in `src`), eigenes Git-Repo (Branch `main`), Remote `origin` =
+`florianstangl/nimble-cut` (privat, seit 0.3). Pushen nur auf ausdrücklichen Wunsch; vor dem Öffentlichstellen README,
+LICENSE (MIT) und SECURITY.md ergänzen. Nimble selbst (`../src`) wird aus diesem Projekt nicht geändert;
 Bausteine aus Nimbles Video-Editor werden **kopiert und angepasst**, nicht verlinkt.
 
 ## Abweichungen von den Vibecoding-Grundregeln (wie bei Nimble)

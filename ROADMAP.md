@@ -46,4 +46,6 @@ Arbeitsreihenfolge von oben nach unten. Erledigtes abhaken und die Version dazus
 - [ ] Videospur richtig: mehrere Videospuren, Übergänge, Titel
 - [ ] Nimble-Anbindung: Knopf in Nimble prüft per Bundle-ID, ob Nimble Cut installiert ist (sonst Download-Seite);
       „In Nimble Cut öffnen“ für Aufnahmen aus Nimble
-- [ ] Eigenes GitHub-Repo, Release-Ablauf wie bei Nimble (DMG, Signatur, Update-Suche)
+- [x] Eigenes GitHub-Repo `florianstangl/nimble-cut` (privat) (0.3)
+- [ ] Vor dem Öffentlichstellen: README mit Screenshot, LICENSE (MIT), SECURITY.md
+- [ ] Release-Ablauf wie bei Nimble (DMG, Signatur, Update-Suche)
